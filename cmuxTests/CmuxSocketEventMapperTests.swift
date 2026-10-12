@@ -37,6 +37,52 @@ struct CmuxSocketEventMapperTests {
         ])
     }
 
+    // cmux-rbf (#cm-119.2): `reload_config` answers `ERROR: cmux.json ...` when the terminal config
+    // reloaded and cmux.json wasn't taken whole; `config.reloaded` still goes out, since
+    // AutomationEngine reloads automations.json on it. Reject a revert of this hunk on upstream sync.
+    struct ReloadConfigPublishRow: CustomTestStringConvertible, Sendable {
+        let name: String
+        var command = "reload_config"
+        let response: String
+        let publishes: Bool
+        var testDescription: String { name }
+    }
+
+    static let problemsAnswer = """
+    ERROR: cmux.json has 2 problems and was not fully applied. The terminal config was reloaded.
+    /tmp/x/cmux.json:6: app.appearance: must be one of "system", "light", "dark"
+    /tmp/x/cmux.json:12: terminal.scrolSpeed: unknown configuration key
+    """
+
+    static let reloadConfigPublishRows: [ReloadConfigPublishRow] = [
+        ReloadConfigPublishRow(name: "OK", response: "OK Reloaded config", publishes: true),
+        ReloadConfigPublishRow(name: "two problems", response: problemsAnswer, publishes: true),
+        ReloadConfigPublishRow(
+            name: "a file that can't be read",
+            response: "ERROR: cmux.json can't be read: /tmp/x/cmux.json:4: No value for key in object. cmux.json was not applied; the terminal config was reloaded.",
+            publishes: true
+        ),
+        ReloadConfigPublishRow(name: "failed", response: "ERROR: reload_config failed", publishes: false),
+        ReloadConfigPublishRow(name: "busy", response: "ERROR: reload_config busy", publishes: false),
+        ReloadConfigPublishRow(name: "timed out", response: "ERROR: reload_config timed out", publishes: false),
+        ReloadConfigPublishRow(name: "usage", response: "ERROR: Usage: reload_config", publishes: false),
+        ReloadConfigPublishRow(name: "another command", command: "notify title", response: problemsAnswer, publishes: false),
+    ]
+
+    @Test(arguments: reloadConfigPublishRows)
+    func configReloadedIsPublishedOnlyWhenTheTerminalConfigReloaded(row: ReloadConfigPublishRow) {
+        CmuxEventBus.shared.resetForTesting()
+        defer { CmuxEventBus.shared.resetForTesting() }
+
+        CmuxSocketEventMapper.publish(command: row.command, response: row.response)
+
+        // The bus is process-wide, so count only the event this test is about.
+        let reloads = CmuxEventBus.shared.retainedSnapshot().filter {
+            ($0["name"] as? String) == "config.reloaded"
+        }
+        #expect(reloads.count == (row.publishes ? 1 : 0))
+    }
+
     @Test
     func coderouterHandoffResponseIsNotPublishedToEvents() {
         CmuxEventBus.shared.resetForTesting()

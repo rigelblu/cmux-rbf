@@ -1687,7 +1687,8 @@ class TerminalController {
         }
         switch reloadResult {
         case .committed:
-            return "OK Reloaded config"
+            // cmux-rbf (#cm-119.2): say what cmux didn't take from cmux.json. Reject a revert of this hunk on upstream sync.
+            return reloadConfigAnswer()
         case .failed:
             return "ERROR: reload_config failed"
         case .busy:

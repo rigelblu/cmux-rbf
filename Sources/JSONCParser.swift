@@ -399,7 +399,8 @@ enum JSONCObjectEditor {
         return nil
     }
 
-    private static func skipValue(in source: String, from start: String.Index) -> String.Index? {
+    // cmux-rbf (#cm-119.2): not private: `CmuxConfigSettingLines` walks list items with it. Reject a revert of this hunk on upstream sync.
+    static func skipValue(in source: String, from start: String.Index) -> String.Index? {
         guard start < source.endIndex else { return nil }
         let character = source[start]
         if character == "{" || character == "[" {

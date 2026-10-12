@@ -74,6 +74,8 @@ final class CmuxSettingsFileStore {
     private(set) var activeSourcePath: String?
     /// Invalid setting paths reported during the latest reload.
     private(set) var invalidSettingPaths: [String] = []
+    // cmux-rbf (#cm-119.2): what the last reload found in the primary file, for `reload_config`. Reject a revert of this hunk on upstream sync.
+    private(set) var lastGlobalFileRead: CmuxConfigGlobalFileRead = .missing
 
     init(
         primaryPath: String = CmuxSettingsFileStore.defaultPrimaryPath,
@@ -365,6 +367,8 @@ final class CmuxSettingsFileStore {
             configurationIssues = []
             return snapshot
         case .invalid(let issue):
+            // cmux-rbf (#cm-119.2): the read `reload_config` reports. Reject a revert of this hunk on upstream sync.
+            lastGlobalFileRead = .cannotBeRead(message: issue)
             configurationIssues = [issue]
             if let lastGoodResolvedSettings {
                 return lastGoodResolvedSettings
@@ -372,6 +376,8 @@ final class CmuxSettingsFileStore {
             return ResolvedSettingsSnapshot(path: primaryPath,
                 managedUserDefaults: [SocketControlSettings.appStorageKey: preservedSocketMode])
         case .missing:
+            // cmux-rbf (#cm-119.2): the read `reload_config` reports. Reject a revert of this hunk on upstream sync.
+            lastGlobalFileRead = .missing
             lastGoodResolvedSettings = nil
         }
         var fallbackSnapshot = ResolvedSettingsSnapshot(path: nil)
@@ -400,17 +406,22 @@ final class CmuxSettingsFileStore {
         guard fileManager.fileExists(atPath: path) else {
             return .missing
         }
-        guard let data = fileManager.contents(atPath: path), !data.isEmpty else {
+        // cmux-rbf (#cm-119.2): a file that gives no bytes is not an empty one. Reject a revert of this hunk on upstream sync.
+        guard let data = fileManager.contents(atPath: path) else {
+            return .invalid(CmuxConfigFileReport.message(path: path, line: nil, words: CmuxConfigFileReport.couldNotBeOpened))
+        }
+        guard !data.isEmpty else {
             return .invalid(Self.configurationIssue(path: path, data: Data(), message: "cmux.json is empty"))
         }
         do {
             let sanitized = try JSONCParser.preprocess(data: data)
             let object = try JSONSerialization.jsonObject(with: sanitized, options: [])
             guard let root = object as? [String: Any] else {
-                return .invalid(Self.configurationIssue(
+                // cmux-rbf (#cm-119.2): the line where the value starts, not line 1. Reject a revert of this hunk on upstream sync.
+                return .invalid(CmuxConfigFileReport.message(
                     path: path,
-                    data: data,
-                    message: CmuxConfigValidationLocalization().string(
+                    line: CmuxConfigFileReport.lineWhereTheValueStarts(in: data),
+                    words: CmuxConfigValidationLocalization().string(
                         "config.validation.cli.doctor.topLevelObject",
                         defaultValue: "top-level value must be a JSON object"
                     )
@@ -425,12 +436,17 @@ final class CmuxSettingsFileStore {
             let malformedAutomation = root["automation"] != nil && !(root["automation"] is [String: Any])
             parsingIssues = []
             let snapshot = parseSettingsFile(root: root, sourcePath: path)
+            // cmux-rbf (#cm-119.2): record the primary file's read now, before a fallback file adds to `invalidSettingPaths`. Reject a revert of this hunk on upstream sync.
+            if path == primaryPath {
+                lastGlobalFileRead = .afterReading(path: path, data: data, root: root, refused: invalidSettingPaths, snapshot: snapshot)
+            }
             let issues = parsingIssues
             parsingIssues = []
             return .parsed(snapshot, malformedAutomation: malformedAutomation, issues: issues)
         } catch {
             cmuxSettingsFileStoreLogger.warning("parse error at \(path, privacy: .private(mask: .hash)): \(String(describing: error), privacy: .private(mask: .hash))")
-            return .invalid(Self.configurationIssue(path: path, data: data, message: String(describing: error)))
+            // cmux-rbf (#cm-119.2): the JSON reader's own words and line, not the whole Swift error on line 1. Reject a revert of this hunk on upstream sync.
+            return .invalid(CmuxConfigFileReport.message(path: path, error: error))
         }
     }
 

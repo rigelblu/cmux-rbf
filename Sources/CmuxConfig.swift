@@ -1915,6 +1915,8 @@ final class CmuxConfigStore: ObservableObject {
     @Published private(set) var surfaceTabBarActionReferenceIDs: [String: String] = [:]
     @Published private(set) var notificationHooks: [CmuxResolvedNotificationHook] = []
     @Published private(set) var configurationIssues: [CmuxConfigIssue] = []
+    // cmux-rbf (#cm-119.2): what this reader drops and only logs. `nil` in every window's store; `reload_config`'s own store sets `[]`. Reject a revert of this hunk on upstream sync.
+    var reloadConfigNotes: [CmuxConfigReloadNote]?
     /// The issues this store found itself; `configurationIssues` adds the app-wide agent event table's. (#cm-124.5)
     private var ownConfigurationIssues: [CmuxConfigIssue] = []
     @Published private(set) var configRevision: UInt64 = 0
@@ -2429,9 +2431,14 @@ final class CmuxConfigStore: ObservableObject {
         }
         // Socket-only state does not invalidate SwiftUI through this config store.
         // Publish for the parsing path, which cannot reach this actor mid-parse.
-        RemoteTmuxBrokerSnapshot.shared.update(
-            registry: remoteTmuxBrokers, rejections: remoteTmuxBrokerRejections
-        )
+        // cmux-rbf (#cm-119.2): a store taking notes leaves the app's brokers alone and notes the refused ones. Reject a revert of this hunk on upstream sync.
+        if reloadConfigNotes == nil {
+            RemoteTmuxBrokerSnapshot.shared.update(
+                registry: remoteTmuxBrokers, rejections: remoteTmuxBrokerRejections
+            )
+        } else {
+            reloadConfigNotes?.append(contentsOf: remoteTmuxBrokerRejections.map { .init(setting: "remoteTmux.brokers.\($0.key)", words: $0.value) })
+        }
         agentChat = CmuxAgentChatConfiguration.resolved(
             local: localConfig?.agentChat, global: globalConfig?.agentChat,
             localSourcePath: localConfig?.agentChat == nil ? nil : localPath, globalSourcePath: globalConfig?.agentChat == nil ? nil : globalConfigPath
@@ -2765,7 +2772,8 @@ final class CmuxConfigStore: ObservableObject {
         return nil
     }
 
-    private func resolvedPackPath(_ rawPath: String, relativeToConfig configPath: String) -> String {
+    // cmux-rbf (#cm-119.2): not private: `reload_config` finds which `packs` entry a complaint is about. Reject a revert of this hunk on upstream sync.
+    func resolvedPackPath(_ rawPath: String, relativeToConfig configPath: String) -> String {
         let expanded = (rawPath as NSString).expandingTildeInPath
         let resolved: String
         if (expanded as NSString).isAbsolutePath {
@@ -2853,6 +2861,8 @@ final class CmuxConfigStore: ObservableObject {
                     registry[id] = resolved
                 } else {
                     NSLog("[CmuxConfig] action '%@' ignored because it does not define a runnable action", id)
+                    // cmux-rbf (#cm-119.2): note it for `reload_config`. Reject a revert of this hunk on upstream sync.
+                    reloadConfigNotes?.append(.init(setting: "actions.\(id)", words: "this action doesn't say what to run"))
                 }
             }
         }
@@ -2913,6 +2923,10 @@ final class CmuxConfigStore: ObservableObject {
                 }
             } catch {
                 NSLog("[CmuxConfig] %@ ignored: %@", settingName, String(describing: error))
+                // cmux-rbf (#cm-119.2): note the wrong name that drops the whole list. Reject a revert of this hunk on upstream sync.
+                if case .actionReference(let name) = button.action {
+                    reloadConfigNotes?.append(.init(setting: "ui.surfaceTabBar.buttons[\(resolvedButtons.count)]", words: "'\(name)' does not match any loaded action", droppedTheList: true))
+                }
                 return nil
             }
         }
@@ -3047,6 +3061,13 @@ final class CmuxConfigStore: ObservableObject {
                     button.id,
                     commandName
                 )
+                // cmux-rbf (#cm-119.2): note the hidden button. Not once the list was dropped: these are cmux's own buttons then. Reject a revert of this hunk on upstream sync.
+                if reloadConfigNotes?.contains(where: \.droppedTheList) == false {
+                    reloadConfigNotes?.append(.init(
+                        setting: "ui.surfaceTabBar.buttons[\(buttons.firstIndex { $0.id == button.id } ?? 0)]",
+                        words: "'\(commandName)' " + (commands.contains { $0.name == commandName } ? "must reference a workspace command" : "does not match any loaded command")
+                    ))
+                }
                 continue
             }
 

@@ -2692,6 +2692,9 @@
 		A5FB1312 /* JSONCObjectEditor+Set.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5FB1310 /* JSONCObjectEditor+Set.swift */; };
 		C0DEF0B10000000000000001 /* JSONCParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0B10000000000000002 /* JSONCParser.swift */; };
 		C0DEF0B10000000000000003 /* JSONCParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0B10000000000000002 /* JSONCParser.swift */; };
+		C1192B000000000000000001 /* CmuxConfigFileReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1192B000000000000000002 /* CmuxConfigFileReport.swift */; };
+		C1192B000000000000000003 /* CmuxConfigFileReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1192B000000000000000002 /* CmuxConfigFileReport.swift */; };
+		C1192B000000000000000004 /* TerminalController+ReloadConfigAnswer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1192B000000000000000005 /* TerminalController+ReloadConfigAnswer.swift */; };
 		29736D64E2A0D0E5250829BA /* JumpToLastPromptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A40AC10A66A9235D2AB292 /* JumpToLastPromptTests.swift */; };
 		B9000014A1B2C3D4E5F60719 /* JumpToUnreadUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9000013A1B2C3D4E5F60719 /* JumpToUnreadUITests.swift */; };
 		5A1E8C7866363ED4E3F52AAA /* KernelPortProcessTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = A597DA23A05CA2BFB5DD1197 /* KernelPortProcessTable.swift */; };
@@ -5210,6 +5213,8 @@
 		B9EF7FA12B4C7183CC63A708 /* AgentPaneHistoryCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CA525E61585A74C37DFCED1 /* AgentPaneHistoryCoreTests.swift */; };
 		E8BD12C8DFD63128FB004C7B /* AgentPaneCopyOnSelectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B108B2B1B6DC838EA899E15 /* AgentPaneCopyOnSelectTests.swift */; };
 		15C0758736376BF23CE65403 /* BrowserOpticalMagnificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA003762D50CFC8CFB8BD25 /* BrowserOpticalMagnificationTests.swift */; };
+		DF561B1C70AFA1EA39320388 /* ReloadConfigAnswerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93793EBEF930326C44D10469 /* ReloadConfigAnswerTests.swift */; };
+		89D0E051246C22EBC962B6C6 /* CmuxConfigFileReportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC3FE6B47CC716A9A1E7485 /* CmuxConfigFileReportTests.swift */; };
 
 
 
@@ -7807,6 +7812,8 @@
 		A5FB1309 /* JSONCObjectEditor+Remove.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JSONCObjectEditor+Remove.swift"; sourceTree = "<group>"; };
 		A5FB1310 /* JSONCObjectEditor+Set.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JSONCObjectEditor+Set.swift"; sourceTree = "<group>"; };
 		C0DEF0B10000000000000002 /* JSONCParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONCParser.swift; sourceTree = "<group>"; };
+		C1192B000000000000000002 /* CmuxConfigFileReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CmuxConfigFileReport.swift; sourceTree = "<group>"; };
+		C1192B000000000000000005 /* TerminalController+ReloadConfigAnswer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TerminalController+ReloadConfigAnswer.swift"; sourceTree = "<group>"; };
 		22A40AC10A66A9235D2AB292 /* JumpToLastPromptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JumpToLastPromptTests.swift"; sourceTree = "<group>"; };
 		B9000013A1B2C3D4E5F60719 /* JumpToUnreadUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JumpToUnreadUITests.swift; sourceTree = "<group>"; };
 		A597DA23A05CA2BFB5DD1197 /* KernelPortProcessTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KernelPortProcessTable.swift; sourceTree = "<group>"; };
@@ -10294,6 +10301,8 @@
 		6CA525E61585A74C37DFCED1 /* AgentPaneHistoryCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentPaneHistoryCoreTests.swift"; sourceTree = "<group>"; };
 		2B108B2B1B6DC838EA899E15 /* AgentPaneCopyOnSelectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentPaneCopyOnSelectTests.swift"; sourceTree = "<group>"; };
 		5EA003762D50CFC8CFB8BD25 /* BrowserOpticalMagnificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowserOpticalMagnificationTests.swift"; sourceTree = "<group>"; };
+		93793EBEF930326C44D10469 /* ReloadConfigAnswerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReloadConfigAnswerTests.swift"; sourceTree = "<group>"; };
+		2CC3FE6B47CC716A9A1E7485 /* CmuxConfigFileReportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CmuxConfigFileReportTests.swift"; sourceTree = "<group>"; };
 
 
 
@@ -11796,6 +11805,8 @@
 				D5671302D5671302D5671302 /* KeyboardShortcutSettingsFileStore+TerminalScrollSpeed.swift */,
 				A5F10012A1B2C3D4E5F60719 /* KeyboardShortcutSettingsFileStore+Template.swift */,
 				C0DEF0B10000000000000002 /* JSONCParser.swift */,
+				C1192B000000000000000002 /* CmuxConfigFileReport.swift */,
+				C1192B000000000000000005 /* TerminalController+ReloadConfigAnswer.swift */,
 				A5FB1309 /* JSONCObjectEditor+Remove.swift */,
 				A5FB1310 /* JSONCObjectEditor+Set.swift */,
 				A50012F4 /* KeyboardLayout.swift */,
@@ -15592,6 +15603,8 @@
 				6CA525E61585A74C37DFCED1 /* AgentPaneHistoryCoreTests.swift */,
 				2B108B2B1B6DC838EA899E15 /* AgentPaneCopyOnSelectTests.swift */,
 				5EA003762D50CFC8CFB8BD25 /* BrowserOpticalMagnificationTests.swift */,
+				93793EBEF930326C44D10469 /* ReloadConfigAnswerTests.swift */,
+				2CC3FE6B47CC716A9A1E7485 /* CmuxConfigFileReportTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -17751,6 +17764,8 @@
 				A5FB1307 /* JSONCObjectEditor+Remove.swift in Sources */,
 				A5FB1311 /* JSONCObjectEditor+Set.swift in Sources */,
 				C0DEF0B10000000000000001 /* JSONCParser.swift in Sources */,
+				C1192B000000000000000001 /* CmuxConfigFileReport.swift in Sources */,
+				C1192B000000000000000004 /* TerminalController+ReloadConfigAnswer.swift in Sources */,
 				5A1E8C7866363ED4E3F52AAA /* KernelPortProcessTable.swift in Sources */,
 				E89950040000000000000001 /* KeyboardCopyModeGridMetrics.swift in Sources */,
 				E89950030000000000000001 /* KeyboardCopyModeResolvedCell.swift in Sources */,
@@ -19662,6 +19677,7 @@
 				A5FB1308 /* JSONCObjectEditor+Remove.swift in Sources */,
 				A5FB1312 /* JSONCObjectEditor+Set.swift in Sources */,
 				C0DEF0B10000000000000003 /* JSONCParser.swift in Sources */,
+				C1192B000000000000000003 /* CmuxConfigFileReport.swift in Sources */,
 				FB25E56BD61C9F5999CA3CB6 /* LocalSessionAttachProfile.swift in Sources */,
 				C0DE10651000000000000002 /* LocalTmuxCommandBuilder.swift in Sources */,
 				C0DE10651000000000000004 /* LocalTmuxInvocation.swift in Sources */,
@@ -20341,6 +20357,7 @@
 					C0DE64950000000000000003 /* CMUXCLITestAssertions.swift in Sources */,
 				A5FB1305 /* CmuxConfigActionSaverTests.swift in Sources */,
 				C0DEF0A40000000000000001 /* CmuxConfigContextMenuTests.swift in Sources */,
+				89D0E051246C22EBC962B6C6 /* CmuxConfigFileReportTests.swift in Sources */,
 				E30750000000000000000006 /* CmuxConfigNamedColorTests.swift in Sources */,
 				A5FB130C /* CmuxConfigNewWorkspaceDefaultLayoutTests.swift in Sources */,
 				A5FB130A /* CmuxConfigNewWorkspaceMenuTests.swift in Sources */,
@@ -20826,6 +20843,7 @@
 				5C0C4A1E0000000000000005 /* RCChannelSuiteTests.swift in Sources */,
 				966600019666000196660001 /* RecoverableMainWindowLifecycleTests.swift in Sources */,
 				A6D1F0400000000000000002 /* ReleasingWindowControllerTests.swift in Sources */,
+				DF561B1C70AFA1EA39320388 /* ReloadConfigAnswerTests.swift in Sources */,
 				63A6792ED28244D28F5E9A83 /* RemoteClaudeTeamsRespawnRoutingTests.swift in Sources */,
 				791100030000000000000001 /* RemoteDisconnectLifecycleTests.swift in Sources */,
 				C3004DE34CF0987FF3C4C4AE /* RemoteHostColorRegistryTests.swift in Sources */,

@@ -556,6 +556,10 @@ extension CMUXCLI {
             )
             defer { client.close() }
             let response = try client.send(command: "reload_config")
+            // cmux-rbf (#cm-119.2): a problem in cmux.json is not a failed reload; the font size was applied. Reject a revert of this hunk on upstream sync.
+            if response.hasPrefix(CmuxConfigFileReport.prefix) {
+                return ("reloaded", response)
+            }
             if response.hasPrefix("ERROR:") {
                 return ("failed", response)
             }
