@@ -17,7 +17,7 @@ rules: |
 ## 🟠⋯ The two sides of a Figma pane (`#cm-73.3`)
 The pane holds two pages and shows one at a time. *"Canvas"* named the second until 2026-10-21, when Tom picked **Editor** — *"what do you think of renaming 'Canvas' to 'Figma Canvas' or 'Figma Editor'"* — because cmux already has **Toggle Canvas Layout** (`⌃⌘C`), a different feature, and the pencil icon says edit.
 
-- **Preview** — cmux's own page framing Figma's embed of one node, with Figma's controls hidden. Where the agent's `cmux figma goto` takes you. *"the preview shows the agent's board"*
+- **Preview** — cmux's own page framing Figma's embed of one node, with Figma's footer and page list turned off; its mark, zoom, ⤢ and `</>` stay. Where the agent's `cmux figma goto` takes you. *"the preview shows the agent's board"*
 - **Editor** — Figma's full editor on the file, where Tom works. Not *canvas* for this side: canvas is cmux's Canvas Layout, and inside Figma it is only the drawing area of the editor. *"switch to the editor", "the editor keeps your zoom and selection"*
 - **Switch** — moving the pane from one side to the other (`⌥⇧⌘C`, the palette, or the hover-row control). Never *flip*: that is Design Focus's flip of the pair. *"Figma: Switch Preview and Editor"*
 
