@@ -17,7 +17,7 @@
 #   - CmuxCloud, CmuxBrowser, CmuxRemoteSession, CmuxCloudImagePaste, CmuxTerminal, CmuxSettingsUI, CmuxSettings
 #     (#cm-142.1): the upstream sync moved 35 app test files into these packages' own test targets, which
 #     `make test` no longer runs
-#   - CmuxAgentJournal, CmuxNotifications, Bonsplit (#cm-142.1): rbf/AGENTS.md's sync notes say to run them by hand
+#   - CmuxAgentJournal, CmuxNotifications, Bonsplit (#cm-142.1): rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md says to run them by hand
 #   - CMUXAgentLaunch (#cm-142.1): the resume argv tests (#cm-30), which upstream moved out of the app
 #   - CmuxRemoteWorkspace (#cm-142.1): the `cmux ssh` relay's allowlist tests (RemoteCLIRelayPolicyTests)
 #   - CmuxPanes (#cm-142.1): it was left out for one known red; it now runs with that test skipped

@@ -1,0 +1,62 @@
+---
+title: The sync tools
+---
+
+Every tool is in `../scripts/`. Each reads the values the skill's *Set up* exports (`SYNC_T`, `SYNC_GIT_DIR`, `SYNC_W`, `PRE`, `BASE`, `UP`), and refuses to start without the ones it needs. Run the Python ones with `python3 -I`.
+
+They were written for `cm-142`, so their comments quote that sync's brief. "Scenario N" and `16_verification.md:<line>` say where a rule came from in that brief, not in this sync's. Each one passed a control on that sync's commits, recorded in `rb-drive/projects/v0.x/06_plan-execute/evidence-cm-142/tools/CONTROLS.md`.
+
+# 🔵⋯ Measure, before any merge (step 1)
+- **`measure.sh <pre> <up> [--jj] [--out <dir>]`** — sizes one sync. It prints commits each way; git's trial merge (conflicted paths, regions, lines inside markers, and the fork features touching each path); files changed per side; fork-edited files upstream moved; workflow triggers on each side; re-added lines; doubled blocks; lost l10n keys; each side's ghostty, Bonsplit, version and schemes; the fork's pruned-text markers and sync sections; and ghostty's own trial merge
+  - `summary.txt` holds one line per measure, each with what it counted over
+  - `--jj` adds jj's own conflict count, from a trial merge made in `$SYNC_W` and abandoned at once. Its operations go to `$SYNC_T/ops.txt`. Without `--jj` it writes git objects only
+- **`measure-conflicts.py`** — called by `measure.sh`: per conflicted path, its kind, its regions and lines inside markers, and the fork features whose commits touched it
+
+# 🔵⋯ Plan the resolution (step 7)
+- **`classify.py`** — turns `$SYNC_T/conflicts-real.txt` into `$SYNC_T/resolution-ledger.tsv`, one path row each with a proposed strategy, plus `classify-detail.tsv` with the evidence for each. It reads `SYNC_MEASURE`, the `measure.sh` folder for this `PRE` and `UP`
+- **`partition.py`** — splits the resolver paths into disjoint sets, one resolver each, into `$SYNC_T/sets/`. Its `SETS` are `cm-142`'s: write this sync's before running it
+
+# 🔵⋯ Instruments, after the merge (step 10)
+- **`run-instruments.sh <merged-rev | tree>`** — runs the instruments below on one revision and writes a summary, one line per check: PASS, FAIL, CHECK (a person reads the list) or NOT RUN
+  - Its list of checks and their expected lines are `cm-142`'s scenarios. Copy and adapt it to this sync's brief
+  - `RI_OUT` moves its output folder. `SYNC_GHOSTTY_WT` and `SYNC_GHOSTTY_BRANCH` name the ghostty worktree and branch its ghostty check reads; without them that check is NOT RUN
+  - `SYNC_S4_TRIAGE` names this sync's triage of the caller sweep's lost callers (`cm-142`'s was `$T/triage/s4-triage.py`); without it `S4-explained` is NOT RUN
+- **`s8-explained.py`** and **`s12-explained.py`** — read the pruned-text marker check and the default-value diffs against the ledger: each listed line needs a ledger row, an upstream default taken, or a fork Decision
+- **`fork-delta.py`** — does the fork's own change survive? Per file, it compares the fork's change before the sync with its change after, and lists fork additions lost and fork removals undone. This is what finds fork lines gone from files that merged cleanly
+- **`upstream-delta.py`** — did upstream's change arrive? Per file both sides changed, it compares upstream's change with what the merge took
+- **`readded-lines.py`** — lines one side removed that the other side adds again in the same file. The fork's rule then silently doesn't hold on upstream's new path (`Sources/Feed/FeedWaiterRegistry.swift`, 2026-11-16)
+- **`doubled-blocks.py`** — blocks that appear more often after the merge than on the side that added them: both sides added the same lines in different places, and a three-way merge keeps both
+- **`fork-caller-sweep.py`** — every file the fork added still exists, at its path or its moved path, is still in its targets, and still has its callers
+- **`ledger-audit.py`** — the ledger accounts for every conflicted path and every listed line, with nothing open or unchecked
+- **`l10n-keys.py`** — every (key, locale) pair on `PRE` exists on the merge. **`l10n-explained.py`** sorts the lost ones into upstream's own deletions and the rest
+- **`relay-allowlist.py`** — the remote relay's allowlist on the merge equals upstream's, so no fork command gets through
+- **`default-chords.py`** — no new default shortcut collides with a fork shortcut
+- **`workflow-triggers.py <rev>`** — a quick count of workflow files that can start by themselves. It reads lines, so it is never the check that passes a tree: `rbf/scripts/audit-workflows.py` is
+- **`plant.sh <rev> <op> …`** — a tree with planted changes (a deleted line, a copied line, a removed file), so an instrument's control can prove it catches what it should
+
+# 🔵⋯ Tests (step 11)
+- **`run-tests.sh <command …>`** — the one wrapper every test command goes through
+  - it types the command into the cmux tab `$SYNC_ID tests`, in the workspace whose title starts `$SYNC_ID |` (or `SYNC_TEST_WS_TITLE`, or `RUN_WS=workspace:<n>`), an Aqua session, because Xcode's test launcher fails from an agent's Background shell
+  - it waits while any test run is live, scrubs the tab's agent and cmux variables (`scrub-env.zsh`), and bounds the run at 20 minutes (`bounded.pl`, exit 124)
+  - it prints the log path and the exit code. `SYNC_CMUX_CLI` and `SYNC_CMUX_SOCK` name the app the tab lives in; the default is the dogfood app
+- **`run-batches.sh <tree> <checkout> [BUILD_ID] [batch …]`** — runs `$SYNC_T/tests/batches.txt`'s batches on one tree through `run-tests.sh`, and saves each batch's results as JSON
+- **`compare-tests.py <control-dir> <upstream-dir> <merge-dir> …`** — reads each test as pass, fail, absent or not run in each tree, matched by class and method, and gives one reading per test
+- **`test-classes.py <git-dir> <rev> <dir>`** — the test classes and suites under a folder at a revision, named as `-only-testing` names them
+- **`feature-test-roster.py --base B --fork P`** — for each `#cm-N`, the test files and classes its commits changed. **`roster-check.py`** then proves each still exists on the merge and still ran
+- **`run-pi-functions.py <path to test_codex_feed_hooks.py>`** — runs that file's Pi test functions one by one, because its own `main()` stops early on a Codex check
+- **`a11a.py`** — replays recorded Claude hook payloads for AskUserQuestion and ExitPlanMode through two CLI builds, and diffs everything each one did
+
+# 🔵⋯ Carry state across (step 13)
+- **`copy-id-state.sh <from bundle id> <to bundle id>`** — copies one app's workspaces and state to another bundle id, by the installer's own id rule (`rbf/scripts/lib/rbf-id-match.sh`). It refuses while either app runs (`SYNC_APP_RE`; the default matches the sync's two tagged apps)
+- **`compare-state.py <before.json> <after.json>`** — the workspaces an app saved are the ones it shows after: ids, names, groups, colours, statuses and order
+- **`json-keys.py`** — every key path in JSON on stdin, to compare a CLI verb's `--json` shape between two builds
+
+# 🔵⋯ Tools left behind, and why
+In `evidence-cm-142/tools/`, not here. Each one served that sync alone:
+- `cm-137-drive.sh` — drove `cm-137`'s tagged app for that feature's checks
+- `run-in-aqua.cm-128.sh` — `cm-128`'s copy of the Aqua-tab runner; `run-tests.sh` replaced it
+- `probe-head-reset.sh` and its result — a one-time probe of whether a secondary jj workspace moves git's `HEAD`; answered on 2026-11-22
+- `typecheck-tests.sh` — one `swiftc -typecheck` line over the test target, pinned to `cm-142`'s build folder. The technique carries: it type-checks every test file in seconds, without a build
+- **The triage layer** — `triage.py`, `s4-triage.py`, `triage-audit.py` (with `swiftfn.py`), `cite-check.py`, and the other 22 scripts in `evidence-cm-142/tools/triage/` (24 there in all). They sort the instruments' failures into real losses and named rules, round by round (`fix2`, `left.py`, `round4.py`). The next sync writes its own triage; read these first, as the worked example
+
+About 1,400 more scripts sit in `cm-142`'s work folder (`/Volumes/tom-ssd/tmp/cm-142/`, under `check/`, `fix2/` and others): one resolver's or one checker's checks for one area. They aren't kept.
