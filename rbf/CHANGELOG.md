@@ -63,8 +63,8 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 - `make build` and `make run` set `CMUX_DEV_BACKEND_MODE=local` and use upstream's published cmux-tui client for the upstream commit last merged, since upstream's `reload.sh` needs both and this fork has neither on its own (#cm-142.1). `rbf/AGENTS.md`, Landmines 6 and 7
 - Upstream dropped XcodeProj and PathKit (`fcad43f225`, `#13111`), so the fork's XcodeProj cap in `Packages/macOS/CMUXProjectModel/Package.swift` retired with it (#cm-142.1)
 - ghostty is merged with the pin's ghostty `ef4f1570d621`, keeping the fork's IO-thread fix (#cm-120.2), on branch `cm-142-ghostty`; the submodule pointer moves when that branch is pushed to `rigelblu/ghostty-rbf` at landing (#cm-142.1)
-- Upstream tests changed on purpose, and the rulings the next sync must keep: `rbf/AGENTS.md`, "The cm-142 sync"
-- Claude's hook settings now live in three copies that must match byte for byte: the CLI's builder, the Claude wrapper's literal and the wrapper test's generator. After any change to them, run `tests/test_claude_wrapper_generated_settings_fast_path.py` with `CMUX_CLI_BIN` set; `make test` doesn't. `rbf/AGENTS.md`, "Claude's hooks" (#cm-142.1)
+- Upstream tests changed on purpose, and the rulings the next sync must keep: `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`, "The cm-142 sync"
+- Claude's hook settings now live in three copies that must match byte for byte: the CLI's builder, the Claude wrapper's literal and the wrapper test's generator. After any change to them, run `tests/test_claude_wrapper_generated_settings_fast_path.py` with `CMUX_CLI_BIN` set; `make test` doesn't. `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`, "Claude's hooks" (#cm-142.1)
 - `CLAUDE.md` now carries upstream's rule that an independent review subagent passes a PR's head before merge (`CLAUDE.md:79`), where the earlier text said second-model review is opt-in. Kept, because the fork prunes only CI claims from `CLAUDE.md`; it changes what an agent does before every merge (#cm-142.1)
 
 ## 🟠⋯ Known Issues
