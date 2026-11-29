@@ -366,9 +366,15 @@ struct SidebarWorkspaceRowVisualPalette {
     /// Keeps a mark at 3:1 over the row fill without changing its reserved slot.
     func unreadMarkColor(sidebarStandIn: NSColor) -> NSColor {
         if isActive { return agentActivityColor() }
+        return contrastMarkColor(cmuxAccentNSColor(for: colorScheme), sidebarStandIn: sidebarStandIn)
+    }
+
+    /// `base` held at 3:1 over the row's fill, as 8-bit pixels: `base` itself when it clears, else blended toward black or white,
+    /// whichever contrasts more with the fill, until it does. For an unselected row; a selected row's marks take
+    /// ``agentActivityColor()``. The unread dot and the cache mark's orange and red go through it. (cm-128.21)
+    func contrastMarkColor(_ accent: NSColor, sidebarStandIn: NSColor) -> NSColor {
         let fill = contrastBackground(sidebarStandIn: sidebarStandIn)
         let pixelFill = Self.eightBitActivityColor(fill)
-        let accent = cmuxAccentNSColor(for: colorScheme)
         if cmuxContrastRatio(foreground: Self.eightBitActivityColor(accent), background: pixelFill) >= 3 {
             return accent
         }

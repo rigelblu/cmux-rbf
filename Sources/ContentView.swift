@@ -13667,16 +13667,9 @@ struct VerticalTabsSidebar: View, Equatable {
             isPinned: input.workspace.isPinned,
             environment: environment,
             unreadRebuild: {
-                [model, workspaceId = tab.id,
-                 showsNotificationMessage = input.settings.showsNotificationMessage] snapshot in
-                let summary = snapshot.summary(forWorkspaceId: workspaceId)
-                var fresh = model
-                fresh.unreadCount = summary.unreadCount
-                fresh.markedUnread = summary.markedUnread
-                fresh.latestNotificationText = showsNotificationMessage
-                    ? summary.latestNotificationText
-                    : nil
-                return fresh
+                [model, showsNotificationMessage = input.settings.showsNotificationMessage] snapshot in
+                // (cm-128.21) The unread news, in one place the tests drive.
+                model.rebuiltForUnread(snapshot, showsNotificationMessage: showsNotificationMessage)
             }
         )
         configuration.isPinnedByGroup = Self.isPinnedByGroup(groupId: input.groupId, groupsById: renderContext.workspaceGroupById) // (#cm-110.5)
@@ -16993,6 +16986,7 @@ struct TabItemView: View, Equatable {
     /// cm-128.6: every agent mark's tooltip and accessibility label, from the one builder. The body reads this and nothing else
     /// for the marks' words (the AppKit cell reads the same builder), so a test holds the row to it.
     var agentMarkTooltips: SidebarAgentMarkTooltip.Texts { SidebarAgentMarkTooltip.Texts(workspaceSnapshot.agentLists) }
+    var cacheMarkState: AgentCacheClockState? { SidebarAgentCacheMark.rowState(of: workspaceSnapshot.agentLists.cacheCandidates) } // (cm-128.21)
     var workspaceId: UUID { snapshot.workspaceId }
     var index: Int { snapshot.index }
     var isActive: Bool { snapshot.isActive }
@@ -17453,7 +17447,8 @@ struct TabItemView: View, Equatable {
                 loadingSpinnerPosition: settings.loadingSpinnerPosition,
                 notificationBadgePosition: settings.notificationBadgePosition,
                 unreadCount: unreadCount,
-                markedUnread: snapshot.markedUnread
+                markedUnread: snapshot.markedUnread,
+                showsCacheMark: cacheMarkState != nil // (cm-128.21)
             )
             let markLineHeight = max(scaledUnreadBadgeSize, scaledLoadingSpinnerSize) // (cm-128.9)
             let showsIdleWord = SidebarWorkspaceSlotResolution.showsIdleWord( // (cm-128.9) the same rule as the AppKit cell
@@ -17462,7 +17457,8 @@ struct TabItemView: View, Equatable {
                 loadingSpinnerPosition: settings.loadingSpinnerPosition,
                 notificationBadgePosition: settings.notificationBadgePosition,
                 unreadCount: unreadCount,
-                markedUnread: snapshot.markedUnread
+                markedUnread: snapshot.markedUnread,
+                showsCacheMark: cacheMarkState != nil // (cm-128.21)
             )
 
             // cm-128.5 (Tom, grill Q34): no agent mark dims, so the hand and the triangle sit outside the Done dim, as the
@@ -17500,6 +17496,21 @@ struct TabItemView: View, Equatable {
                         .frame(width: scaledLoadingSpinnerSize, height: scaledLoadingSpinnerSize) // (#cm-109.3)
                         .safeHelp(markTooltips.waiting) // (#cm-109.3) cm-128.6: the builder
                         .accessibilityLabel(markTooltips.waiting) // (#cm-109.3)
+                    }
+
+                    if let cacheState = cacheMarkState { // (cm-128.21) after the hand, before the triangle, at the triangle's size
+                        SidebarAgentCacheMarkView(
+                            state: cacheState,
+                            pointSize: scaledLoadingSpinnerSize * 0.8,
+                            drawing: SidebarAgentCacheMark.rowDrawing(
+                                cacheState, colorScheme: colorScheme, palette: rowVisualPalette,
+                                sidebarStandIn: sidebarContrastBackgroundHex.flatMap { NSColor(hex: $0) }
+                                    ?? SidebarAppearanceColorResolver().resolvedColor(.windowBackgroundColor, for: colorScheme)),
+                            coldInk: spinnerColor
+                        )
+                        .frame(width: scaledLoadingSpinnerSize, height: scaledLoadingSpinnerSize)
+                        .safeHelp(markTooltips.cache)
+                        .accessibilityLabel(markTooltips.cache)
                     }
 
                     if !workspaceSnapshot.agentLists.error.isEmpty { // cm-128.5 the hand's twin: a pane stopped on an error (cm-128.6: the error list)

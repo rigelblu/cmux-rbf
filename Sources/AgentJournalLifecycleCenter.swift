@@ -54,10 +54,12 @@ final class AgentJournalLifecycleCenter: Sendable {
     }
 
     /// - Parameter usesVimEditor: Whether a session's editor mode is vim, asked on the journal worker (cm-128.1).
+    /// - Parameter cacheClock: Where the cache clock reads a session's transcript path and its last request; a test hands its own (cm-128.21).
     /// - Parameter appDelegate: Projection host for isolated tests. Returning nil uses `AppDelegate.shared` at apply time;
     ///   production leaves this default. Capture a test delegate weakly so the detached consumer cannot own its lifetime.
     init(databaseURL: URL?, usesVimEditor: @escaping @Sendable (String, String) -> Bool = { _, _ in false },
-         appDelegate: @escaping @MainActor @Sendable () -> AppDelegate? = { nil }) {
+         appDelegate: @escaping @MainActor @Sendable () -> AppDelegate? = { nil },
+         cacheClock: AgentCacheClockSource = .live) { // (cm-128.21)
         guard let databaseURL else {
             self.lazyStore = nil
             self.operations = nil
@@ -77,6 +79,7 @@ final class AgentJournalLifecycleCenter: Sendable {
             let inputResolver = AgentPaneInputResolver()
             let clearResolver = AgentClearStateResolver() // cm-128.2
             var editorModes: [String: Bool] = [:]
+            var cacheClockPaths: [String: String] = [:] // cm-128.21: each Claude session's transcript path, found on this worker
             let replayPolicy = AgentJournalReplayPolicy()
             var state = AgentLifecycleReducerState()
             var notifications = AgentNotificationReconciler()
@@ -130,6 +133,11 @@ final class AgentJournalLifecycleCenter: Sendable {
                         usesVim = editorModes[selected.sessionId] ?? false
                     }
                     let selectedUsesVim = usesVim
+                    // cm-128.21: the pane's newest Claude session decides its cache clock, on this worker; the read itself never waits here.
+                    let cacheTarget = AgentCacheClockFeed.target(
+                        state: state, surfaceId: application.assignment.surfaceId, agentKey: application.assignment.agentKey,
+                        refreshingPathOf: canonical.kind == .sessionStarted ? canonical.draft.sessionId : nil,
+                        source: cacheClock, paths: &cacheClockPaths)
                     await MainActor.run {
                         Self.apply(
                             application.assignment,
@@ -141,9 +149,14 @@ final class AgentJournalLifecycleCenter: Sendable {
                         if let surfaceId = UUID(uuidString: application.assignment.surfaceId) {
                             GhosttyApp.terminalSurfaceRegistry.terminalSurface(id: surfaceId)?.agentInputState.usesVimEditor = selectedUsesVim
                         }
+                        if let cacheTarget { // cm-128.21
+                            AgentCacheClockFeed.apply(cacheTarget, surfaceId: application.assignment.surfaceId,
+                                workspaceHint: application.workspaceHint, appDelegate: appDelegate(), source: cacheClock, via: "hook")
+                        }
                     }
                     if canonical.kind == .sessionEnded, let sessionId = canonical.draft.sessionId {
                         editorModes.removeValue(forKey: sessionId)
+                        cacheClockPaths.removeValue(forKey: sessionId) // cm-128.21
                     }
                 }
                 // Live events only: the startup replay folds history through
@@ -281,10 +294,27 @@ final class AgentJournalLifecycleCenter: Sendable {
                         state: &state,
                         notifications: &notifications
                     )
-                    if !assignments.isEmpty {
+                    // cm-128.21: the replay restores no idle lifecycle state, so a finished turn's pane has no assignment: this runs
+                    // without one.
+                    var cacheTargets: [(surfaceId: String, target: AgentCacheClockTarget)] = []
+                    for surfaceId in state.sessions.keys {
+                        guard let newest = state.newestLiveSession(surfaceId: surfaceId, agentKey: AgentCacheClockEntry.claudeAgentKey),
+                              AgentCacheClockFeed.replayPhases.contains(newest.state.phase) else { continue }
+                        if let target = AgentCacheClockFeed.target(state: state, surfaceId: surfaceId,
+                            agentKey: AgentCacheClockEntry.claudeAgentKey, refreshingPathOf: nil, source: cacheClock,
+                            paths: &cacheClockPaths), case .watch = target {
+                            cacheTargets.append((surfaceId, target))
+                        }
+                    }
+                    let replayCacheTargets = cacheTargets
+                    if !assignments.isEmpty || !replayCacheTargets.isEmpty {
                         await MainActor.run {
                             for assignment in assignments {
                                 Self.apply(assignment, workspaceHint: nil, appDelegate: appDelegate())
+                            }
+                            for (surfaceId, target) in replayCacheTargets { // cm-128.21
+                                AgentCacheClockFeed.apply(target, surfaceId: surfaceId, workspaceHint: nil,
+                                    appDelegate: appDelegate(), source: cacheClock, via: "replay")
                             }
                         }
                     }

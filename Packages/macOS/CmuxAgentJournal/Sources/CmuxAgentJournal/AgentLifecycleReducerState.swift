@@ -50,9 +50,16 @@ public struct AgentLifecycleReducerState: Sendable, Equatable {
     private static func newestLiveSession(
         in bySession: [String: AgentSessionLifecycleState]
     ) -> AgentSessionLifecycleState? {
-        bySession.values.filter { !$0.ended }.max { lhs, rhs in
-            if lhs.lastOccurredAtMs != rhs.lastOccurredAtMs { return lhs.lastOccurredAtMs < rhs.lastOccurredAtMs }
-            return lhs.lastSequence < rhs.lastSequence
+        newestLiveEntry(in: bySession)?.value
+    }
+
+    /// The same session with its key (cm-128.21).
+    private static func newestLiveEntry(
+        in bySession: [String: AgentSessionLifecycleState]
+    ) -> (key: String, value: AgentSessionLifecycleState)? {
+        bySession.filter { !$0.value.ended }.max { lhs, rhs in
+            if lhs.value.lastOccurredAtMs != rhs.value.lastOccurredAtMs { return lhs.value.lastOccurredAtMs < rhs.value.lastOccurredAtMs }
+            return lhs.value.lastSequence < rhs.value.lastSequence
         }
     }
 
@@ -66,6 +73,18 @@ public struct AgentLifecycleReducerState: Sendable, Equatable {
     public func combinedPhase(surfaceId: String, agentKey: String) -> AgentLifecyclePhase? { // (cm-128.6)
         guard let bySession = sessions[surfaceId]?[agentKey] else { return nil }
         return Self.newestLiveSession(in: bySession)?.phase
+    }
+
+    /// The newest live session of one surface/agent pair with its key: the session whose phase `combinedPhase` reads, so a
+    /// caller that needs the session itself (its id, to find its transcript) never picks across agents or ages. (cm-128.21)
+    ///
+    /// - Parameters:
+    ///   - surfaceId: The surface UUID string as recorded on events.
+    ///   - agentKey: The sidebar lifecycle status key.
+    /// - Returns: The session key and state, or `nil` when every session has ended.
+    public func newestLiveSession(surfaceId: String, agentKey: String) -> (sessionKey: String, state: AgentSessionLifecycleState)? { // (cm-128.21)
+        guard let bySession = sessions[surfaceId]?[agentKey] else { return nil }
+        return Self.newestLiveEntry(in: bySession).map { (sessionKey: $0.key, state: $0.value) }
     }
 
     /// Whether the agent's error on `surfaceId` is a typed usage limit (cm-128.5): the newest live session is at `.error`

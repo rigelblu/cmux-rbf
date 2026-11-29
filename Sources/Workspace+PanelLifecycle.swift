@@ -37,6 +37,12 @@ extension Workspace {
         set { sidebarAgentRuntimeObservation.setAgentUsageLimitKeysByPanelId(newValue) }
     }
 
+    /// The Claude cache clock of each pane whose newest Claude session is live; derived, never saved. (cm-128.21)
+    var agentCacheClocksByPanelId: [UUID: AgentCacheClockEntry] {
+        get { sidebarAgentRuntimeObservation.agentCacheClocksByPanelId }
+        set { sidebarAgentRuntimeObservation.setAgentCacheClocksByPanelId(newValue) }
+    }
+
     var agentLifecycleStatesByPanelId: [UUID: [String: AgentHibernationLifecycleState]] {
         get { sidebarAgentRuntimeObservation.agentLifecycleStatesByPanelId }
         set {
@@ -109,10 +115,12 @@ extension Workspace {
                 statusEntriesForPanel[statusKey] = statusEntry
             }
         }
+        let cacheClock = agentCacheClocksByPanelId[panelId] // (cm-128.21)
         guard !statusEntriesForPanel.isEmpty
                 || !agentPIDsForPanel.isEmpty
                 || !pidKeys.isEmpty
-                || !lifecycleStates.isEmpty else {
+                || !lifecycleStates.isEmpty
+                || cacheClock != nil else {
             return nil
         }
         return DetachedAgentRuntimeState(
@@ -122,7 +130,8 @@ extension Workspace {
             agentPIDProcessIdentities: agentPIDIdentitiesForPanel,
             agentPIDKeys: pidKeys,
             agentLifecycleStates: lifecycleStates,
-            agentUsageLimitKeys: (agentUsageLimitKeysByPanelId[panelId] ?? []).filter { lifecycleStates[$0] == .error }
+            agentUsageLimitKeys: (agentUsageLimitKeysByPanelId[panelId] ?? []).filter { lifecycleStates[$0] == .error },
+            agentCacheClock: cacheClock
         )
     }
 
@@ -479,6 +488,10 @@ extension Workspace {
                 setAgentUsageLimit(key: key, panelId: runtimeState.panelId) // (cm-128.5) before the write that publishes the row
             }
             setAgentLifecycle(key: key, panelId: runtimeState.panelId, lifecycle: lifecycle)
+        }
+        if let clock = runtimeState.agentCacheClock { // (cm-128.21) after the lifecycle write, so the row finds the pane's state
+            agentCacheClocksByPanelId[runtimeState.panelId] = clock
+            AgentCacheClockFeed.scheduler.rearm()
         }
         if didAdoptAgentPID {
             refreshTrackedAgentPorts()

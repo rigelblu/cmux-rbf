@@ -1,3 +1,4 @@
+import CmuxAgentJournal
 import CmuxSidebar
 import CmuxWorkspaces
 import Foundation
@@ -86,6 +87,7 @@ extension Workspace {
                     usageLimit: state == .error && agentUsageLimitKeysByPanelId[panelId]?.contains(agentKey) == true))
             }
         }
+        result.cacheClocks = panelIds.compactMap { panels[$0] != nil ? agentCacheClocksByPanelId[$0] : nil } // (cm-128.21)
         return result
     }
 
@@ -421,4 +423,26 @@ struct WorkspaceAgentPaneState: Equatable, Sendable {
 struct WorkspaceAgentPaneStates: Equatable, Sendable {
     var entries: [WorkspaceAgentPaneState] = []
     var loaderCount = 0
+    /// The Claude cache clocks of the panes listed, in the panes' order, which `SidebarAgentActivitySummary.lists` joins to their
+    /// states. (cm-128.21)
+    var cacheClocks: [AgentCacheClockEntry] = []
+
+    /// Whether a clock's pane shows the cache mark, and the scheduler moves its clock: a pane with a live Claude state, in any
+    /// phase, `unknown` included, or one with none whose clock says idle (a replayed finished turn, which a relaunch restores no
+    /// lifecycle state for). (cm-128.21)
+    func countsForCacheMark(_ clock: AgentCacheClockEntry) -> Bool {
+        guard claudeState(of: clock) != nil else { return clock.phase == .idle }
+        return true
+    }
+
+    /// Whether a clock's pane waits for him or holds a finished turn, ⌘⇧U's narrower rule (`Workspace.cacheWarns`): its live
+    /// Claude state is needs-input or idle, or it holds none and the clock says idle. (cm-128.22)
+    func countsAsWaiting(_ clock: AgentCacheClockEntry) -> Bool {
+        guard let claude = claudeState(of: clock) else { return clock.phase == .idle }
+        return claude == .needsInput || claude == .idle
+    }
+
+    private func claudeState(of clock: AgentCacheClockEntry) -> AgentHibernationLifecycleState? {
+        entries.first { $0.panelId == clock.panelId && $0.agentKey == AgentCacheClockEntry.claudeAgentKey }?.state
+    }
 }

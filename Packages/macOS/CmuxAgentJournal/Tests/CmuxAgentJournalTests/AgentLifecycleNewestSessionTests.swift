@@ -63,6 +63,24 @@ struct AgentLifecycleNewestSessionTests {
                        event(2, .approvalRequested, session: "old", at: 100)]) == .running)
     }
 
+    /// cm-128.21: the accessor names the session `combinedPhase` reads, ended sessions never count, and another agent's
+    /// session on the same surface is never picked.
+    @Test func theNewestLiveSessionIsNamedByKey() {
+        let state = fold([event(1, .turnStarted, session: "old", at: 100),
+                          event(2, .approvalRequested, session: "new", at: 200),
+                          event(3, .sessionEnded, session: "newer", at: 300)])
+        let newest = state.newestLiveSession(surfaceId: surface, agentKey: agent)
+        #expect(newest?.sessionKey == "new")
+        #expect(newest?.state.phase == .needsInput)
+        #expect(state.newestLiveSession(surfaceId: surface, agentKey: "codex") == nil)
+        #expect(state.newestLiveSession(surfaceId: "elsewhere", agentKey: agent) == nil)
+    }
+
+    @Test func aTieOnOccurredAtNamesTheGreaterSequence() {
+        let state = fold([event(1, .approvalRequested, session: "b", at: 150), event(2, .turnStarted, session: "a", at: 150)])
+        #expect(state.newestLiveSession(surfaceId: surface, agentKey: agent)?.sessionKey == "a")
+    }
+
     @Test func theSnapshotFollowsTheNewestSessionToo() {
         let state = fold([event(1, .turnStarted, session: "old", at: 100),
                           event(2, .approvalRequested, session: "new", at: 200)])
