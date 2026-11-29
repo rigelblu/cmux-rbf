@@ -118,6 +118,8 @@ Use `Cmd+Shift+U` to jump to the unread pane that has waited longest; a pane tha
 
 To send a workspace or pane you aren't on to the back without leaving where you are, right-click its row and choose **Send to Back of Unread Queue**, or right-click its tab and choose **Send to Back of Unread Queue**. **Mark as Unread** (`Cmd+Option+U`, or the row's or tab's menu) undoes reading one: it goes back where it was in the queue.
 
+A Claude agent that waits for you, or whose finished turn you haven't read, shows an hourglass on its row 15 minutes before its prompt cache goes cold: orange, then red for the last 5 minutes. Once the cache has gone cold the hourglass is grey and empty: the agent still answers, but its next turn re-reads the whole conversation. Hover it for the time.
+
 Focusing a pane marks that pane's notifications read. A notification posted without a surface belongs to the workspace instead of to a pane (cmux's own memory-pressure warning is one), so switching to the workspace marks the workspace's own notifications read. The other panes in that workspace keep their notifications and any manual or restored unread markers. "Mark Workspace as Read" in the workspace context menu still clears everything in the workspace at once.
 
 ## Native banner lifetime and notification history

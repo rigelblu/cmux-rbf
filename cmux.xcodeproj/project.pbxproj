@@ -3697,6 +3697,11 @@
 		A6AC71020000000000000001 /* SidebarAgentActivityIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AC71030000000000000001 /* SidebarAgentActivityIndicator.swift */; };
 		A6AC71040000000000000001 /* SidebarAgentActivitySummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AC71050000000000000001 /* SidebarAgentActivitySummary.swift */; };
 		C12806B2889C20EDE96923B2 /* SidebarAgentMarkTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12806E33BB7EF0AF2BEAF32 /* SidebarAgentMarkTooltip.swift */; };
+		CB2A4EE396744A5CCE3BBCAF /* SidebarAgentCacheMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = F79CCEB151483A3B9A387F93 /* SidebarAgentCacheMark.swift */; };
+		CF339B68685EE5EC5921E62A /* AgentCacheClockFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6738056EB3D8FF8806E4983C /* AgentCacheClockFeed.swift */; };
+		AD6D3FCB6D107F8D60168094 /* AgentCacheClockScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A3DA395FC159D7CBE7267F8 /* AgentCacheClockScheduler.swift */; };
+		D4CB2EFCED13BE505BE48688 /* Workspace+AgentCacheClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE0B71BDD68C344FAF036AE /* Workspace+AgentCacheClock.swift */; };
+		B68B00D47BFC162BA027C83C /* AgentCacheClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28D27DD156529FBFD8721970 /* AgentCacheClock.swift */; };
 		C128063DBA77377F086B786E /* SidebarAgentMarkTooltipTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12806B33D40BA197846DFF8 /* SidebarAgentMarkTooltipTests.swift */; };
 		C128020330000000000000001 /* SidebarAgentMonitoringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C128020330000000000000002 /* SidebarAgentMonitoringTests.swift */; };
 		08F11E56C54306DB62A5BFC4 /* SidebarAgentProfileLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE995EC3107F5E9B19839CCF /* SidebarAgentProfileLabel.swift */; };
@@ -5172,6 +5177,11 @@
 		8672E0088672E0088672E008 /* WorkstreamEvent+FeedIngress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8672E0078672E0078672E007 /* WorkstreamEvent+FeedIngress.swift */; };
 		A78C42010000000000000001 /* XCUIApplication+CmuxTestApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = A78C42010000000000000002 /* XCUIApplication+CmuxTestApplication.swift */; };
 		84E00D47E4584162AE53BC8D /* xterm-ghostty in Resources */ = {isa = PBXBuildFile; fileRef = B2E7294509CC42FE9191870E /* xterm-ghostty */; };
+		31FA71FD1B2ABAE4D8504892 /* AgentCacheClockReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53DDED0996607D8BF15CE293 /* AgentCacheClockReaderTests.swift */; };
+		22161286864EEEEA752E7FBE /* AgentCacheClockStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4343EE357C2C2BED419C389E /* AgentCacheClockStateTests.swift */; };
+		D2CF0C08A4946A893BD37F43 /* AgentCacheClockSchedulerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC91A8C1BFF7C60CB8ED45D4 /* AgentCacheClockSchedulerTests.swift */; };
+		35C8184D943D09E2A0EA7099 /* SidebarAgentCacheMarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B1263E6DE4E5B983027D64 /* SidebarAgentCacheMarkTests.swift */; };
+		C65023ED467720B2AB197D56 /* AgentCacheClockCenterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */; };
 
 
 
@@ -8756,6 +8766,11 @@
 		A6AC71030000000000000001 /* SidebarAgentActivityIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sidebar/SidebarAgentActivityIndicator.swift; sourceTree = "<group>"; };
 		A6AC71050000000000000001 /* SidebarAgentActivitySummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarAgentActivitySummary.swift; sourceTree = "<group>"; };
 		C12806E33BB7EF0AF2BEAF32 /* SidebarAgentMarkTooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarAgentMarkTooltip.swift; sourceTree = "<group>"; };
+		F79CCEB151483A3B9A387F93 /* SidebarAgentCacheMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarAgentCacheMark.swift; sourceTree = "<group>"; };
+		6738056EB3D8FF8806E4983C /* AgentCacheClockFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCacheClockFeed.swift; sourceTree = "<group>"; };
+		9A3DA395FC159D7CBE7267F8 /* AgentCacheClockScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCacheClockScheduler.swift; sourceTree = "<group>"; };
+		5CE0B71BDD68C344FAF036AE /* Workspace+AgentCacheClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Workspace+AgentCacheClock.swift"; sourceTree = "<group>"; };
+		28D27DD156529FBFD8721970 /* AgentCacheClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCacheClock.swift; sourceTree = "<group>"; };
 		C12806B33D40BA197846DFF8 /* SidebarAgentMarkTooltipTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SidebarAgentMarkTooltipTests.swift"; sourceTree = "<group>"; };
 		C128020330000000000000002 /* SidebarAgentMonitoringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SidebarAgentMonitoringTests.swift"; sourceTree = "<group>"; };
 		DE995EC3107F5E9B19839CCF /* SidebarAgentProfileLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sidebar/SidebarAgentProfileLabel.swift; sourceTree = "<group>"; };
@@ -10218,6 +10233,11 @@
 		8672E0078672E0078672E007 /* WorkstreamEvent+FeedIngress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WorkstreamEvent+FeedIngress.swift"; sourceTree = "<group>"; };
 		A78C42010000000000000002 /* XCUIApplication+CmuxTestApplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "XCUIApplication+CmuxTestApplication.swift"; sourceTree = "<group>"; };
 		B2E7294509CC42FE9191870E /* xterm-ghostty */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ghostty/terminfo/78/xterm-ghostty"; sourceTree = "<group>"; };
+		53DDED0996607D8BF15CE293 /* AgentCacheClockReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentCacheClockReaderTests.swift"; sourceTree = "<group>"; };
+		4343EE357C2C2BED419C389E /* AgentCacheClockStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentCacheClockStateTests.swift"; sourceTree = "<group>"; };
+		FC91A8C1BFF7C60CB8ED45D4 /* AgentCacheClockSchedulerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentCacheClockSchedulerTests.swift"; sourceTree = "<group>"; };
+		52B1263E6DE4E5B983027D64 /* SidebarAgentCacheMarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SidebarAgentCacheMarkTests.swift"; sourceTree = "<group>"; };
+		4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentCacheClockCenterTests.swift"; sourceTree = "<group>"; };
 
 
 
@@ -11424,6 +11444,11 @@
 					A6AC72020000000000000002 /* GPUSpinnerStyle.swift */,
 					A6AC71050000000000000001 /* SidebarAgentActivitySummary.swift */,
 				C12806E33BB7EF0AF2BEAF32 /* SidebarAgentMarkTooltip.swift */,
+				F79CCEB151483A3B9A387F93 /* SidebarAgentCacheMark.swift */,
+				6738056EB3D8FF8806E4983C /* AgentCacheClockFeed.swift */,
+				9A3DA395FC159D7CBE7267F8 /* AgentCacheClockScheduler.swift */,
+				5CE0B71BDD68C344FAF036AE /* Workspace+AgentCacheClock.swift */,
+				28D27DD156529FBFD8721970 /* AgentCacheClock.swift */,
 				7490D00E7490D00E7490D00E /* RendererRealizationMemoryPressureResponder.swift */,
 				D36A00060000000000000002 /* RendererRealizationPlanner.swift */,
 				D36A00070000000000000002 /* RendererRealizationReclaimTrigger.swift */,
@@ -15488,6 +15513,11 @@
 				9A7B328A8031722C38545CA7 /* SafariCookieImportTests.swift */,
 				C0540000000000000000000A /* RestartAllowlistedCommandTests.swift */,
 				C09630000000000000000003 /* RestartCommandPaneProjectionTests.swift */,
+				53DDED0996607D8BF15CE293 /* AgentCacheClockReaderTests.swift */,
+				4343EE357C2C2BED419C389E /* AgentCacheClockStateTests.swift */,
+				FC91A8C1BFF7C60CB8ED45D4 /* AgentCacheClockSchedulerTests.swift */,
+				52B1263E6DE4E5B983027D64 /* SidebarAgentCacheMarkTests.swift */,
+				4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -18256,6 +18286,11 @@
 				A6AC71020000000000000001 /* SidebarAgentActivityIndicator.swift in Sources */,
 				A6AC71040000000000000001 /* SidebarAgentActivitySummary.swift in Sources */,
 				C12806B2889C20EDE96923B2 /* SidebarAgentMarkTooltip.swift in Sources */,
+				CB2A4EE396744A5CCE3BBCAF /* SidebarAgentCacheMark.swift in Sources */,
+				CF339B68685EE5EC5921E62A /* AgentCacheClockFeed.swift in Sources */,
+				AD6D3FCB6D107F8D60168094 /* AgentCacheClockScheduler.swift in Sources */,
+				D4CB2EFCED13BE505BE48688 /* Workspace+AgentCacheClock.swift in Sources */,
+				B68B00D47BFC162BA027C83C /* AgentCacheClock.swift in Sources */,
 				08F11E56C54306DB62A5BFC4 /* SidebarAgentProfileLabel.swift in Sources */,
 				A6AC7E510000000000000001 /* SidebarAgentUsageCoordinator.swift in Sources */,
 				A6AC7E520000000000000001 /* SidebarAgentUsageFormatter.swift in Sources */,
@@ -19696,6 +19731,10 @@
 				73554A9CA0643B8F0DDCA371 /* AccountUpgradeOfferTests.swift in Sources */,
 				2BA53AD928B8026FE8A0D3A9 /* AgentAcknowledgedTurnNotificationTests.swift in Sources */,
 				8EA083841777B442E3FA7E72 /* AgentAutoResumeScreenTests.swift in Sources */,
+				C65023ED467720B2AB197D56 /* AgentCacheClockCenterTests.swift in Sources */,
+				31FA71FD1B2ABAE4D8504892 /* AgentCacheClockReaderTests.swift in Sources */,
+				D2CF0C08A4946A893BD37F43 /* AgentCacheClockSchedulerTests.swift in Sources */,
+				22161286864EEEEA752E7FBE /* AgentCacheClockStateTests.swift in Sources */,
 				5FAC71D5AC71D5AC71D50001 /* AgentChatChildRunTests.swift in Sources */,
 				C7A540000000000000000002 /* AgentChatFallbackTranscriptResolutionCoordinatorTests.swift in Sources */,
 				99230001992300019923000C /* AgentChatResumeIntentRecorder.swift in Sources */,
@@ -20868,6 +20907,7 @@
 				F6001000A1B2C3D4E5F60718 /* ShortcutUnbindingTests.swift in Sources */,
 				29B9EA7A64AF6741463D582B /* SidebarAccessibilityTreeTests.swift in Sources */,
 				18E25585AB1083F87E29B06F /* SidebarAccessibilityTreeWalk.swift in Sources */,
+				35C8184D943D09E2A0EA7099 /* SidebarAgentCacheMarkTests.swift in Sources */,
 				C128063DBA77377F086B786E /* SidebarAgentMarkTooltipTests.swift in Sources */,
 				C128020330000000000000001 /* SidebarAgentMonitoringTests.swift in Sources */,
 				C128020300000000000000001 /* SidebarAgentSpinnerFlagTests.swift in Sources */,

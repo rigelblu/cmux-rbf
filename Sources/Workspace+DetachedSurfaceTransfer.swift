@@ -23,6 +23,9 @@ extension Workspace {
         var agentLifecycleStates: [String: AgentHibernationLifecycleState] = [:]
         /// The agent keys at `.error` whose error was a typed usage limit, so the triangle's line survives a move. (cm-128.5)
         var agentUsageLimitKeys: Set<String> = []
+        /// The pane's Claude cache clock, so the hourglass moves with the hand (cm-128.21). A read in flight for the source
+        /// stays stale: the source's removal bumps its number.
+        var agentCacheClock: AgentCacheClockEntry?
     }
 
     struct DetachedSurfaceTransfer {

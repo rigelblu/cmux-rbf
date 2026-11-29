@@ -36,6 +36,8 @@ final class SidebarWorkspaceRowTableCellView: NSTableCellView {
     private var handImageView: NSImageView? // (#cm-109.3)
     private var monitoringImageView: NSImageView? // (#cm-128.3)
     private var handOutlineView: WaitingHandOutlineView? // (#cm-109.7)
+    private var cacheMarkView: NSImageView? // (cm-128.21)
+    private var cacheMarkOutlineView: WaitingHandOutlineView? // (cm-128.21)
     private var errorTriangleView: NSImageView? // (cm-128.5)
     private var errorTriangleOutlineView: WaitingHandOutlineView? // (cm-128.5)
     /// The quiet "Idle" word on the line under the title: in the cell itself with the marks, so outside the Done dim. (cm-128.9)
@@ -763,6 +765,8 @@ final class SidebarWorkspaceRowTableCellView: NSTableCellView {
     func toggleStatusPopoverForTesting() { toggleStatusPopover() }
     var handForTesting: NSImageView? { handImageView } // (#cm-109.3)
     var handOutlineForTesting: NSView? { handOutlineView } // (#cm-109.7)
+    var cacheMarkForTesting: NSImageView? { cacheMarkView } // (cm-128.21)
+    var cacheMarkOutlineForTesting: WaitingHandOutlineView? { cacheMarkOutlineView } // (cm-128.21)
     var errorTriangleForTesting: NSImageView? { errorTriangleView } // (cm-128.5)
     var errorTriangleOutlineForTesting: NSView? { errorTriangleOutlineView } // (cm-128.5)
     var markSpinnerForTesting: GPUSpinnerNSView? { markSpinner } // (#cm-109.3)
@@ -896,6 +900,36 @@ final class SidebarWorkspaceRowTableCellView: NSTableCellView {
             visible: handVisible && handOutlined, // (#cm-109.7)
             in: self // (#cm-109.7)
         ) // (#cm-109.7)
+        // cm-128.21: the cache mark, after the hand and before the triangle, at the triangle's size, outside the Done dim. The glyph
+        // is monochrome in every state: the empty chamber is a cutout, so orange and red differ by where it is. Orange and red keep
+        // their colour; on the selected row they take a 1-pt outline in the row's text colour, and cold takes the spinner's colour.
+        let cacheState = model.cacheMarkState
+        // An unselected row holds orange and red at 3:1 over its own fill, as the unread dot is held; the selected row keeps the
+        // design inks and the outline.
+        let cacheFill = model.contrastBackgroundHex.flatMap { NSColor(hex: $0) }
+            ?? SidebarAppearanceColorResolver().resolvedColor(.windowBackgroundColor, for: palette.colorScheme)
+        let cacheInk = cacheState.flatMap {
+            SidebarAgentCacheMark.rowInk($0, colorScheme: palette.colorScheme, palette: palette.visual, sidebarStandIn: cacheFill)
+        }
+        let cacheMark = Self.updateAgentMark(
+            existing: cacheMarkView,
+            visible: cacheState != nil,
+            color: cacheInk ?? palette.semantic(spinnerColor),
+            tooltip: cacheState == nil ? "" : SidebarAgentMarkTooltip.cacheText(model.shownCacheCandidates),
+            symbolName: SidebarAgentCacheMark.symbolName(cacheState ?? .cold),
+            pointSize: max(10, 12 * model.indicatorScale), // (cm-128.16)
+            weight: .regular,
+            in: self
+        )
+        cacheMarkView = cacheMark
+        cacheMarkOutlineView = Self.updateHandOutline(
+            existing: cacheMarkOutlineView,
+            hand: cacheMark,
+            visible: cacheState != nil && cacheInk != nil && model.isActive,
+            distance: SidebarAgentCacheMark.selectedOutlineDistance,
+            ink: palette.primaryText,
+            in: self
+        )
         let errorTooltip = SidebarAgentMarkTooltip.text(.error, in: model.snapshot.agentLists) // (cm-128.6)
         let triangleVisible = !model.snapshot.agentLists.error.isEmpty // (cm-128.6)
         let triangle = Self.updateAgentMark(
@@ -978,6 +1012,8 @@ final class SidebarWorkspaceRowTableCellView: NSTableCellView {
         existing: WaitingHandOutlineView?, // (#cm-109.7)
         hand: NSImageView?, // (#cm-109.7)
         visible: Bool, // (#cm-109.7)
+        distance: CGFloat = 0.5, // (cm-128.21) the cache mark's outline is 1 pt, in the row's text colour
+        ink: NSColor = waitingHandOutlineInk, // (cm-128.21)
         in container: NSView // (#cm-109.7)
     ) -> WaitingHandOutlineView? { // (#cm-109.7)
         guard visible, let hand else { // (#cm-109.7)
@@ -988,9 +1024,10 @@ final class SidebarWorkspaceRowTableCellView: NSTableCellView {
         if let existing { // (#cm-109.7)
             view = existing // (#cm-109.7)
         } else { // (#cm-109.7)
-            view = WaitingHandOutlineView() // (#cm-109.7)
+            view = WaitingHandOutlineView(distance: distance, ink: ink) // (#cm-109.7) (cm-128.21)
             container.addSubview(view, positioned: .below, relativeTo: hand) // (#cm-109.7)
         } // (#cm-109.7)
+        view.ink = ink // (cm-128.21)
         view.image = hand.image // (#cm-109.7) the hand's own template image, in ink
         view.isHidden = false // (#cm-109.7)
         view.setAccessibilityElement(false) // (#cm-109.7)
@@ -1571,6 +1608,13 @@ final class SidebarWorkspaceRowTableCellView: NSTableCellView {
             if let hand = handImageView, !hand.isHidden {
                 placeMark(hand, size: NSSize(width: spinnerSide, height: spinnerSide))
                 if let outline = handOutlineView, !outline.isHidden {
+                    placeMark(outline, size: NSSize(width: spinnerSide, height: spinnerSide))
+                }
+                lineX += spinnerSide + titleRowSpacing
+            }
+            if let cache = cacheMarkView, !cache.isHidden { // (cm-128.21) after the hand, before the triangle
+                placeMark(cache, size: NSSize(width: spinnerSide, height: spinnerSide))
+                if let outline = cacheMarkOutlineView, !outline.isHidden {
                     placeMark(outline, size: NSSize(width: spinnerSide, height: spinnerSide))
                 }
                 lineX += spinnerSide + titleRowSpacing

@@ -537,6 +537,8 @@ extension Workspace {
         let recordsHibernationActivity = !AgentHibernationLifecycleStatusKeys.isManualKey(key)
         let panelIds = panelId.map { [$0] } ?? Array(agentLifecycleStatesByPanelId.keys)
         for panelId in panelIds {
+            // (cm-128.21) A replayed finished turn holds a clock and no lifecycle key: clearing Claude's key removes it all the same.
+            if key == AgentCacheClockEntry.claudeAgentKey { removeAgentCacheClock(panelId: panelId) }
             guard agentLifecycleStatesByPanelId[panelId]?[key] != nil else { continue }
             removeAgentUsageLimit(key: key, panelId: panelId)
             agentLifecycleStatesByPanelId[panelId]?.removeValue(forKey: key)
@@ -561,6 +563,8 @@ extension Workspace {
 
     func clearAgentLifecycleStates(panelId: UUID) {
         agentUsageLimitKeysByPanelId.removeValue(forKey: panelId) // (cm-128.5) the flag goes with the states
+        removeAgentCacheClock(panelId: panelId) // (cm-128.21) the clock goes with the states
+        sidebarAgentRuntimeObservation.forgetAgentCacheClockRequests(panelId: panelId)
         guard let removed = agentLifecycleStatesByPanelId.removeValue(forKey: panelId) else { return }
         for key in removed.keys {
             removePanelStatusEntry(key: key, panelId: panelId)
@@ -585,6 +589,10 @@ extension Workspace {
 
     func clearAllAgentLifecycleStates() {
         let panelIds = Array(agentLifecycleStatesByPanelId.keys)
+        let clockPanelIds = Array(agentCacheClocksByPanelId.keys) // (cm-128.21) a clock outlives its lifecycle map
+        // (cm-128.21) A first read asked for a pane that holds nothing yet is in flight too: every panel's number moves on, before
+        // the early return, so no read asked before the clear writes after it.
+        for panelId in Set(panelIds).union(clockPanelIds).union(panels.keys) { removeAgentCacheClock(panelId: panelId) }
         guard !panelIds.isEmpty else { return }
         agentLifecycleStatesByPanelId.removeAll()
         agentUsageLimitKeysByPanelId.removeAll() // (cm-128.5)

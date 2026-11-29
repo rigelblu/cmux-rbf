@@ -42,6 +42,8 @@ struct SidebarWorkspaceRowSnapshot: Equatable {
     let contextMenu: SidebarWorkspaceContextMenuSnapshot
     /// How many groups hold this row; 0 in a window with no nested group (#cm-106).
     var depth: Int = 0
+    /// The cache clocks that show: the snapshot's candidates filtered at the unread boundary (cm-128.21).
+    var shownCacheCandidates: [SidebarAgentCacheCandidate] = []
     /// The level a reorder drop lands at, on a row that draws a drop line, for the line's indent (#cm-106).
     var dropLineLevel: Int? = nil
     /// The list's width, for the cap on the indent; nil outside the SwiftUI list (#cm-106).

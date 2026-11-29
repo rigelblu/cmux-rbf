@@ -20,8 +20,12 @@ enum SidebarAgentMarkTooltip {
         let monitoring: String
         /// The Idle word's tooltip and accessibility label (cm-128.9).
         let idle: String
+        /// The cache mark's tooltip and accessibility label: one line per shown Claude pane (cm-128.21).
+        let cache: String
 
-        init(_ lists: SidebarAgentStateLists) {
+        /// - Parameter shownCache: The cache clocks that show, `SidebarAgentCacheMark.shown` of the lists' candidates.
+        init(_ lists: SidebarAgentStateLists, shownCache: [SidebarAgentCacheCandidate] = []) {
+            cache = SidebarAgentMarkTooltip.cacheText(shownCache) // (cm-128.21)
             waiting = SidebarAgentMarkTooltip.text(.waiting, in: lists)
             error = SidebarAgentMarkTooltip.text(.error, in: lists)
             running = SidebarAgentMarkTooltip.text(.running, in: lists)
@@ -68,6 +72,23 @@ enum SidebarAgentMarkTooltip {
         }
     }
 
+    /// The cache mark's lines (cm-128.21), one for each shown pane, warm ones included, in the sidebar's pane order: one line per
+    /// pane and not a count, since each pane has its own time. Where the cache goes cold, or where it went cold.
+    static func cacheLines(
+        _ shown: [SidebarAgentCacheCandidate], locale: Locale = .current, timeZone: TimeZone = .current
+    ) -> [String] {
+        shown.compactMap { candidate in
+            guard let name = knownDisplayName(forStatusKey: candidate.agentKey) else { return nil }
+            let time = SidebarAgentCacheMark.timeText(candidate.expiresAt, locale: locale, timeZone: timeZone)
+            if candidate.state == .cold { return wentCold(name, time) }
+            return candidate.lifetime <= AgentCacheRequest.fiveMinutes ? goesColdFiveMinute(name, time) : goesCold(name, time)
+        }
+    }
+
+    static func cacheText(_ shown: [SidebarAgentCacheCandidate], locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        cacheLines(shown, locale: locale, timeZone: timeZone).joined(separator: "\n")
+    }
+
     /// The tooltip and accessibility label: the lines, one per line.
     static func text(_ mark: Mark, in lists: SidebarAgentStateLists) -> String {
         lines(mark, in: lists).joined(separator: "\n")
@@ -83,6 +104,22 @@ enum SidebarAgentMarkTooltip {
     }
 
     // MARK: Lines. Each string key is a literal, so the catalog extraction sees it.
+
+    private static func goesCold(_ name: String, _ time: String) -> String { // (cm-128.21)
+        String.localizedStringWithFormat(
+            String(localized: "sidebar.workspace.agentCache.goesCold", defaultValue: "%1$@'s cache goes cold at %2$@"), name, time)
+    }
+
+    private static func goesColdFiveMinute(_ name: String, _ time: String) -> String { // (cm-128.21)
+        String.localizedStringWithFormat(
+            String(localized: "sidebar.workspace.agentCache.goesColdFiveMinute",
+                   defaultValue: "%1$@'s cache goes cold at %2$@ (5-minute cache)"), name, time)
+    }
+
+    private static func wentCold(_ name: String, _ time: String) -> String { // (cm-128.21)
+        String.localizedStringWithFormat(
+            String(localized: "sidebar.workspace.agentCache.wentCold", defaultValue: "%1$@'s cache went cold at %2$@"), name, time)
+    }
 
     private static func needsInput(_ name: String, _ count: Int) -> String {
         count == 1

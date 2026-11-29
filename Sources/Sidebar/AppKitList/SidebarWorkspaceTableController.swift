@@ -393,7 +393,9 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
         unreadObservation?.cancel()
         unreadSource = source
         applyUnreadSnapshot(source.snapshot)
-        unreadObservation = source.observeSummaryChanges(owner: self) { controller, snapshot in
+        // (cm-128.21) Every changed snapshot, not only a changed summary: reading one of two put-back panes on a row changes no
+        // summary, and a change limited to exact surfaces never reaches `observeSummaryChanges`, yet the cache mark follows the pane.
+        unreadObservation = source.observeChanges(owner: self) { controller, snapshot in
             controller.applyUnreadSnapshot(snapshot)
         }
     }
@@ -430,10 +432,20 @@ final class SidebarWorkspaceTableController: NSObject, NSTableViewDataSource, NS
 
         let candidateIds = Set(previousSnapshot.summaryByWorkspaceId.keys)
             .union(nextSnapshot.summaryByWorkspaceId.keys)
-        let changedWorkspaceIds = Set(candidateIds.filter {
+        var changedWorkspaceIds = Set(candidateIds.filter {
             previousSnapshot.summary(forWorkspaceId: $0)
                 != nextSnapshot.summary(forWorkspaceId: $0)
         })
+        // (cm-128.21) A row holding a cache candidate also changes when one of its panes is read or marked unread, though its
+        // workspace summary is the same before and after.
+        for configuration in rows {
+            guard let model = configuration.appKitWorkspaceRowModel,
+                  model.snapshot.agentLists.cacheCandidates.contains(where: {
+                      previousSnapshot.hasUnreadNotification(forWorkspaceId: model.workspaceId, surfaceId: $0.panelId)
+                          != nextSnapshot.hasUnreadNotification(forWorkspaceId: model.workspaceId, surfaceId: $0.panelId)
+                  }) else { continue }
+            changedWorkspaceIds.insert(model.workspaceId)
+        }
         guard !changedWorkspaceIds.isEmpty else { return }
 
         var changedRows = IndexSet()

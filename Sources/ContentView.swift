@@ -13209,7 +13209,8 @@ struct VerticalTabsSidebar: View, Equatable {
             guard let input = workspaceRowInput(
                 workspace,
                 renderContext: renderContext,
-                unreadSummariesByWorkspaceId: unreadSummariesByWorkspaceId
+                unreadSummariesByWorkspaceId: unreadSummariesByWorkspaceId,
+                unreadSnapshot: unreadSnapshot // (cm-128.21) the cache mark's unread boundary
             ) else { return nil }
             return (workspace.id, input)
         })
@@ -13487,7 +13488,7 @@ struct VerticalTabsSidebar: View, Equatable {
                   let digit = input.workspaceShortcutDigit else { return nil }
             return "\(input.workspaceShortcutModifierSymbol)\(digit)"
         }()
-        let model = SidebarWorkspaceRowModel(
+        var model = SidebarWorkspaceRowModel( // (cm-128.21) var: the cache mark filter is set below
             workspaceId: input.workspaceId,
             index: input.index,
             snapshot: input.workspace,
@@ -13524,6 +13525,7 @@ struct VerticalTabsSidebar: View, Equatable {
             depth: input.depth, // (#cm-106)
             displayAccessibility: environment.displayAccessibility
         )
+        model.shownCacheCandidates = input.shownCacheCandidates // (cm-128.21)
         let commands = SidebarWorkspaceRowCommands(
             tab: tab,
             tabManager: tabManager,
@@ -13667,16 +13669,9 @@ struct VerticalTabsSidebar: View, Equatable {
             isPinned: input.workspace.isPinned,
             environment: environment,
             unreadRebuild: {
-                [model, workspaceId = tab.id,
-                 showsNotificationMessage = input.settings.showsNotificationMessage] snapshot in
-                let summary = snapshot.summary(forWorkspaceId: workspaceId)
-                var fresh = model
-                fresh.unreadCount = summary.unreadCount
-                fresh.markedUnread = summary.markedUnread
-                fresh.latestNotificationText = showsNotificationMessage
-                    ? summary.latestNotificationText
-                    : nil
-                return fresh
+                [model, showsNotificationMessage = input.settings.showsNotificationMessage] snapshot in
+                // (cm-128.21) The unread news and the cache clocks that show, in one place the tests drive.
+                model.rebuiltForUnread(snapshot, showsNotificationMessage: showsNotificationMessage)
             }
         )
         configuration.isPinnedByGroup = Self.isPinnedByGroup(groupId: input.groupId, groupsById: renderContext.workspaceGroupById) // (#cm-110.5)
@@ -15184,7 +15179,8 @@ struct VerticalTabsSidebar: View, Equatable {
             guard let input = workspaceRowInput(
                 workspace,
                 renderContext: renderContext,
-                unreadSummariesByWorkspaceId: unreadSummariesByWorkspaceId
+                unreadSummariesByWorkspaceId: unreadSummariesByWorkspaceId,
+                unreadSnapshot: unreadSnapshot // (cm-128.21) the cache mark's unread boundary
             ) else { return nil }
             return (workspace.id, input)
         })
@@ -16039,7 +16035,8 @@ struct VerticalTabsSidebar: View, Equatable {
     private func workspaceRowInput(
         _ tab: Workspace,
         renderContext: WorkspaceListRenderContext,
-        unreadSummariesByWorkspaceId: [UUID: SidebarWorkspaceUnreadSummary]
+        unreadSummariesByWorkspaceId: [UUID: SidebarWorkspaceUnreadSummary],
+        unreadSnapshot: SidebarUnreadSnapshot // (cm-128.21)
     ) -> SidebarWorkspaceRowInput? {
         // Lifecycle/event handlers build snapshots. A cache miss must never
         // subscribe this render pass to live pane bookkeeping through the factory.
@@ -16101,7 +16098,7 @@ struct VerticalTabsSidebar: View, Equatable {
             groupId: renderContext.workspaceGroupIdByWorkspaceId[tab.id] ?? nil, isPinned: tab.isPinned)
             .sidebarPin(in: renderContext.workspaceGroupById, sectionsShown: renderContext.statusGroupProjection != nil)
 
-        let result = SidebarWorkspaceRowInput(
+        var result = SidebarWorkspaceRowInput( // (cm-128.21) var: the cache mark filter is set below
             workspaceId: tab.id,
             groupId: renderContext.workspaceGroupIdByWorkspaceId[tab.id] ?? nil,
             isColorSectionMember: renderContext.colorSectionProjection
@@ -16150,6 +16147,11 @@ struct VerticalTabsSidebar: View, Equatable {
             listWidth: renderContext.listWidth,
             hasManualCustomColor: workspaceSnapshot.hasManualCustomColor
         )
+        // (cm-128.21) The snapshot carries every cache candidate and reads no unread state, so the "waits or holds unread" filter
+        // is applied here, where the row meets the unread snapshot; the AppKit list applies it again in `unreadRebuild`.
+        result.shownCacheCandidates = SidebarAgentCacheMark.shown(workspaceSnapshot.agentLists.cacheCandidates) {
+            unreadSnapshot.hasUnreadNotification(forWorkspaceId: tab.id, surfaceId: $0)
+        }
         return result
     }
 
@@ -16992,7 +16994,11 @@ struct TabItemView: View, Equatable {
     var workspaceSnapshot: SidebarWorkspaceSnapshotBuilder.Snapshot { snapshot.workspace }
     /// cm-128.6: every agent mark's tooltip and accessibility label, from the one builder. The body reads this and nothing else
     /// for the marks' words (the AppKit cell reads the same builder), so a test holds the row to it.
-    var agentMarkTooltips: SidebarAgentMarkTooltip.Texts { SidebarAgentMarkTooltip.Texts(workspaceSnapshot.agentLists) }
+    var agentMarkTooltips: SidebarAgentMarkTooltip.Texts {
+        SidebarAgentMarkTooltip.Texts(workspaceSnapshot.agentLists, shownCache: snapshot.shownCacheCandidates) // (cm-128.21)
+    }
+    /// cm-128.21: the cache mark's state, from the clocks that show at the unread boundary; nil while no mark shows.
+    var cacheMarkState: AgentCacheClockState? { SidebarAgentCacheMark.rowState(of: snapshot.shownCacheCandidates) }
     var workspaceId: UUID { snapshot.workspaceId }
     var index: Int { snapshot.index }
     var isActive: Bool { snapshot.isActive }
@@ -17453,7 +17459,8 @@ struct TabItemView: View, Equatable {
                 loadingSpinnerPosition: settings.loadingSpinnerPosition,
                 notificationBadgePosition: settings.notificationBadgePosition,
                 unreadCount: unreadCount,
-                markedUnread: snapshot.markedUnread
+                markedUnread: snapshot.markedUnread,
+                showsCacheMark: cacheMarkState != nil // (cm-128.21)
             )
             let markLineHeight = max(scaledUnreadBadgeSize, scaledLoadingSpinnerSize) // (cm-128.9)
             let showsIdleWord = SidebarWorkspaceSlotResolution.showsIdleWord( // (cm-128.9) the same rule as the AppKit cell
@@ -17462,7 +17469,8 @@ struct TabItemView: View, Equatable {
                 loadingSpinnerPosition: settings.loadingSpinnerPosition,
                 notificationBadgePosition: settings.notificationBadgePosition,
                 unreadCount: unreadCount,
-                markedUnread: snapshot.markedUnread
+                markedUnread: snapshot.markedUnread,
+                showsCacheMark: cacheMarkState != nil // (cm-128.21)
             )
 
             // cm-128.5 (Tom, grill Q34): no agent mark dims, so the hand and the triangle sit outside the Done dim, as the
@@ -17500,6 +17508,23 @@ struct TabItemView: View, Equatable {
                         .frame(width: scaledLoadingSpinnerSize, height: scaledLoadingSpinnerSize) // (#cm-109.3)
                         .safeHelp(markTooltips.waiting) // (#cm-109.3) cm-128.6: the builder
                         .accessibilityLabel(markTooltips.waiting) // (#cm-109.3)
+                    }
+
+                    if let cacheState = cacheMarkState { // (cm-128.21) after the hand, before the triangle, at the triangle's size
+                        SidebarAgentCacheMarkView(
+                            state: cacheState,
+                            pointSize: scaledLoadingSpinnerSize * 0.8,
+                            ink: SidebarAgentCacheMark.rowInk(
+                                cacheState, colorScheme: colorScheme, palette: rowVisualPalette,
+                                sidebarStandIn: sidebarContrastBackgroundHex.flatMap { NSColor(hex: $0) }
+                                    ?? SidebarAppearanceColorResolver().resolvedColor(.windowBackgroundColor, for: colorScheme)),
+                            isSelected: isActive,
+                            outlineInk: rowVisualPalette.primaryTextColor,
+                            coldInk: spinnerColor
+                        )
+                        .frame(width: scaledLoadingSpinnerSize, height: scaledLoadingSpinnerSize)
+                        .safeHelp(markTooltips.cache)
+                        .accessibilityLabel(markTooltips.cache)
                     }
 
                     if !workspaceSnapshot.agentLists.error.isEmpty { // cm-128.5 the hand's twin: a pane stopped on an error (cm-128.6: the error list)

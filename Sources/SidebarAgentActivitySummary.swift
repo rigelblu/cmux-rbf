@@ -24,6 +24,10 @@ struct SidebarAgentStateLists: Equatable, Sendable {
     var idle: [SidebarAgentStateEntry] = []
     /// Running `cmux workspace loading` loaders, which add to the spinner and decide nothing about agents.
     var loaderCount = 0
+    /// Each waiting or idle Claude pane's cache clock, unfiltered, in pane order, behind the hand's gate (cm-128.21). The snapshot
+    /// reads no unread state, so the "waits or holds unread" filter is applied where the row meets the unread snapshot
+    /// (`SidebarAgentCacheMark.shown`), never here.
+    var cacheCandidates: [SidebarAgentCacheCandidate] = []
 
     /// The hand shows while any agent is waiting.
     var showsRaisedHand: Bool { !waiting.isEmpty }
@@ -60,6 +64,14 @@ enum SidebarAgentActivitySummary {
             case .monitoring where showsAgentActivity: add(pane, to: &lists.monitoring, needsName: true)
             case .idle where showsAgentActivity: add(pane, to: &lists.idle)
             default: break
+            }
+        }
+        if showsNeedsYouMarks { // (cm-128.21) in the panes' order, a replayed finished turn with no lifecycle state included
+            for clock in states.cacheClocks where states.countsAsWaiting(clock) {
+                let live = states.entries.first { $0.panelId == clock.panelId && $0.agentKey == clock.agentKey }
+                lists.cacheCandidates.append(SidebarAgentCacheCandidate(
+                    panelId: clock.panelId, agentKey: clock.agentKey, waitsForInput: live.map { $0.state == .needsInput } ?? false,
+                    state: clock.state, expiresAt: clock.expiresAt, lifetime: clock.lifetime))
             }
         }
         if showsAgentActivity { lists.loaderCount = states.loaderCount }

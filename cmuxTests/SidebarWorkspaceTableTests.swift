@@ -1047,6 +1047,68 @@ struct SidebarWorkspaceTableTests {
         let offsetAfter = table.rect(ofRow: nextAnchorIndex).minY - table.visibleRect.minY
         #expect(abs(offsetAfter - offsetBefore) < 0.5)
     }
+    /// cm-128.21 (Scenario 246): two put-back panes on one row, both with an orange cache mark. Reading one changes no workspace
+    /// summary (the badge count and the mark are what they were), only the unread surfaces, and the row still drops that pane's
+    /// line and keeps the other's mark: the table's subscription delivers the change, and `flushContentRefresh` refreshes the row.
+    @Test
+    @MainActor
+    func readingOneOfTwoPutBackPanesKeepsTheOtherCacheMarkThoughTheSummaryIsUnchanged() async throws {
+        let workspace = Workspace()
+        let first = UUID(), second = UUID()
+        func candidate(_ panel: UUID) -> SidebarAgentCacheCandidate {
+            SidebarAgentCacheCandidate(panelId: panel, agentKey: "claude_code", waitsForInput: false, state: .orange,
+                                       expiresAt: Date(timeIntervalSince1970: 1_780_000_000), lifetime: 3600)
+        }
+        var snapshot = SidebarAppKitRowCellTests.makeModel().snapshot
+        snapshot.agentLists.cacheCandidates = [candidate(first), candidate(second)]
+        let summary = SidebarWorkspaceUnreadSummary(unreadCount: 0, latestNotificationText: nil, markedUnread: true)
+        func unreadKeys(_ panels: [UUID]) -> Set<SidebarSurfaceUnreadKey> {
+            Set(panels.map { SidebarSurfaceUnreadKey(workspaceId: workspace.id, surfaceId: $0) })
+        }
+        let unread = SidebarUnreadModel()
+        unread.apply(totalUnreadCount: 2, summaries: [workspace.id: summary], unreadSurfaceKeys: unreadKeys([first, second]),
+                     focusedReadIndicatorByWorkspaceId: [:], manualUnreadWorkspaceIds: [])
+        var baseModel = SidebarAppKitRowCellTests.makeModel(workspaceId: workspace.id, snapshot: snapshot)
+        baseModel = baseModel.rebuiltForUnread(unread.snapshot, showsNotificationMessage: false)
+        #expect(baseModel.shownCacheCandidates.map(\.panelId) == [first, second])
+        let environment = SidebarWorkspaceTableEnvironmentSnapshot(
+            colorScheme: .dark, globalFontMagnificationPercent: 100, lazyContractProbe: SidebarLazyContractProbe())
+        let row = SidebarWorkspaceTableRowConfiguration(
+            workspaceRowModel: baseModel,
+            actions: SidebarWorkspaceRowSuspensionTests.makeActions(model: baseModel, workspace: workspace),
+            groupId: nil, isPinned: false, environment: environment, workspace: workspace,
+            rebuild: { baseModel },
+            unreadRebuild: { [baseModel] in baseModel.rebuiltForUnread($0, showsNotificationMessage: false) })
+        let controller = SidebarWorkspaceTableController()
+        let container = controller.makeContainerView()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 240), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = container
+        defer { window.close() }
+        controller.setUnreadSource(unread)
+        controller.apply(rows: [row], actions: makeTableActions(), workspaceIds: [workspace.id],
+                         selectedWorkspaceId: nil, selectedScrollTargetWorkspaceId: nil)
+        await flushStagedTableMutations()
+        container.layoutSubtreeIfNeeded()
+        let cell = try #require(container.tableView.view(atColumn: 0, row: 0, makeIfNecessary: true)
+            as? SidebarWorkspaceRowTableCellView)
+        #expect(cell.currentModelForMeasurement?.shownCacheCandidates.map(\.panelId) == [first, second])
+
+        // Reading `first`: the same summary, one surface fewer, one fewer in the total.
+        unread.apply(totalUnreadCount: 1, summaries: [workspace.id: summary], unreadSurfaceKeys: unreadKeys([second]),
+                     focusedReadIndicatorByWorkspaceId: [:], manualUnreadWorkspaceIds: [])
+        await flushUntil { cell.currentModelForMeasurement?.shownCacheCandidates.map(\.panelId) == [second] }
+        #expect(cell.currentModelForMeasurement?.shownCacheCandidates.map(\.panelId) == [second],
+                "the row kept the read pane's line, or lost the other's")
+        #expect(cell.currentModelForMeasurement?.cacheMarkState == .orange)
+
+        // Mark as Unread on `first`: the line is back, with no new read of anything.
+        unread.apply(totalUnreadCount: 2, summaries: [workspace.id: summary], unreadSurfaceKeys: unreadKeys([first, second]),
+                     focusedReadIndicatorByWorkspaceId: [:], manualUnreadWorkspaceIds: [])
+        await flushUntil { cell.currentModelForMeasurement?.shownCacheCandidates.count == 2 }
+        #expect(cell.currentModelForMeasurement?.shownCacheCandidates.map(\.panelId) == [first, second])
+    }
+
     @Test
     @MainActor
     func unreadRefreshKeepsTableHeightInLockstepWithTheReconfiguredCell() async throws {

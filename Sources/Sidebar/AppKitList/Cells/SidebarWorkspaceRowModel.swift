@@ -1,5 +1,6 @@
 import CmuxAppKitSupportUI
 import CmuxFoundation
+import CmuxNotifications
 import CmuxWorkspaces
 import CoreGraphics
 import Foundation
@@ -77,6 +78,26 @@ struct SidebarWorkspaceRowModel: Equatable {
     let isMarkdownExpanded: Bool
     /// How many groups hold this row; 0 in a window with no nested group (#cm-106).
     var depth: Int = 0
+    /// The cache clocks that show, `snapshot.agentLists.cacheCandidates` filtered at the unread boundary: set when the model is
+    /// built and again by `unreadRebuild`, so reading a turn takes the mark off at once. (cm-128.21)
+    var shownCacheCandidates: [SidebarAgentCacheCandidate] = []
+
+    /// The cache mark's state, or nil while no mark shows. (cm-128.21)
+    var cacheMarkState: AgentCacheClockState? { SidebarAgentCacheMark.rowState(of: shownCacheCandidates) }
+
+    /// The model after an unread snapshot lands (the AppKit list's fast path, `unreadRebuild`): the workspace's news, and the cache
+    /// clocks that show, since reading a pane's turn takes its mark off at once and Mark as Unread brings it back. (cm-128.21)
+    func rebuiltForUnread(_ unread: SidebarUnreadSnapshot, showsNotificationMessage: Bool) -> SidebarWorkspaceRowModel {
+        let summary = unread.summary(forWorkspaceId: workspaceId)
+        var fresh = self
+        fresh.unreadCount = summary.unreadCount
+        fresh.markedUnread = summary.markedUnread
+        fresh.latestNotificationText = showsNotificationMessage ? summary.latestNotificationText : nil
+        fresh.shownCacheCandidates = SidebarAgentCacheMark.shown(snapshot.agentLists.cacheCandidates) {
+            unread.hasUnreadNotification(forWorkspaceId: workspaceId, surfaceId: $0)
+        }
+        return fresh
+    }
 
     /// Mirrors `SidebarWorkspaceRowSnapshot.isIndentedUnderHeader` so both
     /// renderers inset a row under a header — real group or color section —
@@ -121,7 +142,8 @@ struct SidebarWorkspaceRowModel: Equatable {
             loadingSpinnerPosition: settings.loadingSpinnerPosition,
             notificationBadgePosition: settings.notificationBadgePosition,
             unreadCount: unreadCount,
-            markedUnread: markedUnread
+            markedUnread: markedUnread,
+            showsCacheMark: cacheMarkState != nil // (cm-128.21)
         )
     }
 
@@ -133,7 +155,8 @@ struct SidebarWorkspaceRowModel: Equatable {
             loadingSpinnerPosition: settings.loadingSpinnerPosition,
             notificationBadgePosition: settings.notificationBadgePosition,
             unreadCount: unreadCount,
-            markedUnread: markedUnread
+            markedUnread: markedUnread,
+            showsCacheMark: cacheMarkState != nil // (cm-128.21)
         )
     }
 

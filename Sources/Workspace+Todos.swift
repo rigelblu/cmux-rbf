@@ -86,6 +86,7 @@ extension Workspace {
                     usageLimit: state == .error && agentUsageLimitKeysByPanelId[panelId]?.contains(agentKey) == true))
             }
         }
+        result.cacheClocks = panelIds.compactMap { panels[$0] != nil ? agentCacheClocksByPanelId[$0] : nil } // (cm-128.21)
         return result
     }
 
@@ -421,4 +422,17 @@ struct WorkspaceAgentPaneState: Equatable, Sendable {
 struct WorkspaceAgentPaneStates: Equatable, Sendable {
     var entries: [WorkspaceAgentPaneState] = []
     var loaderCount = 0
+    /// The Claude cache clocks of the panes listed, in the panes' order, which `SidebarAgentActivitySummary.lists` joins to their
+    /// states. (cm-128.21)
+    var cacheClocks: [AgentCacheClockEntry] = []
+
+    /// Whether a clock's pane waits for him or holds a finished turn: the one rule behind the row's candidates and the scheduler's
+    /// entries. The pane's live Claude state is needs-input or idle, or it holds none and the clock says idle (a replayed finished
+    /// turn, which a relaunch restores no lifecycle state for). A pane that works, watches, errored or reads unknown shows none.
+    /// (cm-128.21)
+    func countsAsWaiting(_ clock: AgentCacheClockEntry) -> Bool {
+        let claude = entries.first { $0.panelId == clock.panelId && $0.agentKey == AgentCacheClockEntry.claudeAgentKey }
+        guard let claude else { return !clock.waitsForInput }
+        return claude.state == .needsInput || claude.state == .idle
+    }
 }
