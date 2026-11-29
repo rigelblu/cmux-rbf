@@ -37,7 +37,11 @@ mkdir -p "$OUT" || die "cannot make $OUT"
 S="$OUT/summary.txt"; : > "$S"
 say() { printf '%s\n' "$*" | tee -a "$S"; }
 count() { grep -c . "$1" 2>/dev/null || true; }
-BASE=$(g merge-base "$PRE" "$UP") || die "no merge base"
+# The skill's Set up exports BASE, the second parent of the newest `sync |` merge on main. Without it, the merge base:
+# the same commit when the last sync took upstream main, but not when it took a release cut off upstream's main,
+# whose own commits merge-base would count as the fork's (the cold review, 2026-11-29)
+BASE="${BASE:-$(g merge-base "$PRE" "$UP")}" || die "no merge base"
+BASE="$(g rev-parse -q --verify "${BASE}^{commit}")" || die "BASE is not a commit"
 
 say "pre ${PRE:0:12}  up ${UP:0:12}  base ${BASE:0:12}  measured $(date '+%Y-%m-%d %H:%M %Z')  out $OUT"
 say "commits: pre..up $(g rev-list --count "$PRE..$UP") (merges $(g rev-list --merges --count "$PRE..$UP")); up..pre $(g rev-list --count "$UP..$PRE")"
@@ -141,6 +145,9 @@ if [ "$JJ" = 1 ]; then
   jj --ignore-working-copy -R "$W" op log --no-graph -T 'id.short(12) ++ " " ++ workspace_name ++ " " ++ description.first_line() ++ "\n"' \
     | awk -v b="$B" '$1==b {exit} {print}' > "$OUT/jj-ops.txt"
   { echo "# $(date '+%Y-%m-%d %H:%M') measure.sh trial merge ${PRE:0:12}+${UP:0:12} (commit ${ID:0:12}, made and abandoned)"; awk -v ws="$WSN@" '$2==ws {print $1}' "$OUT/jj-ops.txt"; } >> "$T/ops.txt"
+  # the new and the abandon are two operations; fewer under $WSN@ means the name is wrong and ops.txt lacks them
+  nops=$(awk -v ws="$WSN@" '$2==ws' "$OUT/jj-ops.txt" | grep -c .)
+  [ "$nops" -ge 2 ] || say "warning: $nops of the trial merge's operations name workspace $WSN@ (jj-ops.txt), so ops.txt lacks them: set SYNC_WS_NAME to the workspace's jj name and log them by hand"
   awk '{print $1}' "$OUT/conflicts-jj.txt" | sort > "$OUT/conflicts-jj-paths.txt"
   kinds=$(sed -E 's/^[^ ]+ +//' "$OUT/conflicts-jj.txt" | sort | uniq -c | awk '{c=$1; $1=""; printf "%s:%s, ", substr($0,2), c}' | sed 's/, $//')
   say "jj trial merge: conflicted paths $(count "$OUT/conflicts-jj-paths.txt") (shared with git $(comm -12 "$OUT/conflicts-jj-paths.txt" "$OUT/conflicts-git-sorted.txt" | grep -c .), jj only $(comm -23 "$OUT/conflicts-jj-paths.txt" "$OUT/conflicts-git-sorted.txt" | grep -c .), git only $(comm -13 "$OUT/conflicts-jj-paths.txt" "$OUT/conflicts-git-sorted.txt" | grep -c .)); $kinds; ops logged: $(awk -v ws="$WSN@" '$2==ws' "$OUT/jj-ops.txt" | grep -c .); trial commits still visible: $(jj --ignore-working-copy -R "$W" log --no-graph -r "children($PRE) & children($UP) & description(substring:\"$msg\")" -T 'commit_id ++ "\n"' 2>/dev/null | grep -c .)"

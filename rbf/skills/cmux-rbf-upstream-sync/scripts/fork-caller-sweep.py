@@ -2,7 +2,7 @@
 """fork-caller-sweep.py --base B --pre P --merged M [--moved TSV] [--ledger TSV]
 
 Scenario 4 of cm-142's brief: nothing the fork added lost its file, its targets or its callers. Run as
-  python3 $SYNC_TOOLS/fork-caller-sweep.py --base b685a275c2e4 --pre $PRE --merged ${MERGED:?} \
+  python3 $SYNC_TOOLS/fork-caller-sweep.py --base $BASE --pre $PRE --merged ${MERGED:?} \
       --moved $T/moved-map.tsv --ledger $T/resolution-ledger.tsv | tail -1
 
 The rules it implements, 13_design-technical-system.md:107-111 ("Caller sweep"):

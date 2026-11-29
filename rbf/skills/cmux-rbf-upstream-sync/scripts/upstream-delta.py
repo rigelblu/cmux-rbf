@@ -2,8 +2,8 @@
 """upstream-delta.py --base B --tag T --pre P --merged M [--moved TSV] [--ledger TSV] [--conflicts F]
 
 Scenario 14 of cm-142's brief: did upstream's change arrive? Run as
-  (a) python3 $SYNC_TOOLS/upstream-delta.py --base b685a275c2e4 --tag b685a275c2e4 --pre $PRE --merged $PRE | tail -1
-  real python3 $SYNC_TOOLS/upstream-delta.py --base b685a275c2e4 --tag $UP --pre $PRE --merged ${MERGED:?} \
+  (a) python3 $SYNC_TOOLS/upstream-delta.py --base $BASE --tag $BASE --pre $PRE --merged $PRE | tail -1
+  real python3 $SYNC_TOOLS/upstream-delta.py --base $BASE --tag $UP --pre $PRE --merged ${MERGED:?} \
          --moved $T/moved-map.tsv --ledger $T/resolution-ledger.tsv > $T/s14-upstream-delta.txt
 
 The rule it implements, 13_design-technical-system.md:79-81:

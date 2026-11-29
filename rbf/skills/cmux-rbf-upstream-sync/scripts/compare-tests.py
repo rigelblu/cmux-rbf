@@ -9,12 +9,30 @@ reading from the table. Each <dir> holds <batch>.json files, `xcrun xcresulttool
 json` output. --package-results DIR reads DIR/<Suite>.log as that suite's merge results (`Test <name>() passed|
 failed` lines); a log with no `Test run with` line puts the suite under `not run:`.
 
+A test is named by its identifier (`Type/function`), never by a Swift Testing display name: one test whose display
+name differed between trees read as two (cm-97.2, 2026-11-29), and a display name matches no `-only-testing` filter.
+
 absent vs not run: a class not in a tree's class list (--classes-*) is absent there. A class in the list with no
 result is not run. A method with no result in a class that has other results in that tree is absent there.
 The last two lines: `new failures: N  accepted by Tom: A  lost unexplained: L`, then `not run: …`.
+It stops with exit 1 when a results folder does not exist, or the control's or the merge's holds no result: with
+no results every count reads 0. An empty upstream folder is fine, since upstream runs only the classes that
+failed on the merge (cm-97.2 review, 2026-11-29).
 """
 import argparse, glob, json, os, re, sys
 from collections import defaultdict
+
+
+def ident_tail(n, field):
+    """A results node's type or function name: the last part of its identifier, else its `name`. A Swift Testing
+    `@Suite("…")` or `@Test("…")` puts its display name in `name`, which matches no class list and no
+    `-only-testing` filter (roster-check.py has the same rule; cm-97.2, 2026-11-29)."""
+    v = (n.get(field) or "").rstrip("/")
+    if not v:
+        return n.get("name", "?")
+    # split on the `/`s outside backticks: a Swift 6.2 raw identifier, `` `GET /v1/users`() ``, holds its own
+    parts = re.findall(r"(?:`[^`]*`|[^/`])+", v)
+    return parts[-1] if parts else v
 
 
 def load_tree(d):
@@ -29,10 +47,10 @@ def load_tree(d):
         def walk(n, suites):
             t = n.get("nodeType")
             if t == "Test Suite":
-                suites = suites + [n.get("name", "?")]
+                suites = suites + [ident_tail(n, "nodeIdentifierURL")]
             if t == "Test Case" and suites:
                 cls = suites[0]
-                meth = "/".join(suites[1:] + [re.sub(r"\(\)$", "", n.get("name", "?"))])
+                meth = "/".join(suites[1:] + [re.sub(r"\(\)$", "", ident_tail(n, "nodeIdentifier"))])
                 r = n.get("result", "?")
                 v = {"Passed": "pass", "Failed": "fail", "Expected Failure": "pass", "Skipped": "skip"}.get(r, r)
                 key = (cls, meth)
@@ -77,7 +95,13 @@ def main():
               "package-results-upstream", "accepted"):
         ap.add_argument("--" + k)
     a = ap.parse_args()
+    for name, d in (("control", a.control), ("upstream", a.upstream), ("merge", a.merge)):
+        if not os.path.isdir(d):
+            sys.exit(f"compare-tests: no {name} results folder at {d}")
     trees = {"pre": load_tree(a.control), "up": load_tree(a.upstream), "merge": load_tree(a.merge)}
+    for name, key, d in (("control", "pre", a.control), ("merge", "merge", a.merge)):
+        if not trees[key][0]:
+            sys.exit(f"compare-tests: the {name} folder holds no test results: {d}")
     pk_m, pk_m_notrun = load_logs(a.package_results)
     pk_u, _ = load_logs(a.package_results_upstream)
     trees["merge"][0].update(pk_m)

@@ -16,7 +16,8 @@ Each sync is its own feature, with its own brief, run through the session lifecy
 # 🔵⋯ What a sync is in this fork
 - **One merge commit.** Its first parent is the fork's `main`, its second the upstream commit. It rewrites nothing already pushed, so every SHA a brief or the changelog cites still resolves. It records upstream as an ancestor, so the next sync measures from it
 - **Never a rebase of pushed fork commits, never a force-push.** jj refuses to rewrite `main` unless told `--ignore-immutable`; never pass it in a sync. The fork's old `rbf/scripts/upstream-sync.sh` did, and was retired on 2026-11-26 for it
-- **The last sync point is `git merge-base main upstream/main`.** On 2026-11-26 it printed `3167a90f59ad`, `cm-142`'s pin. Don't read it off "the newest merge": a PR's merge commit sits above the sync's
+- **The last sync point is the upstream commit the last sync took: the second parent of the newest `sync |` merge on `main`.** On 2026-11-29 that was `e151175863`'s, `3167a90f59ad`, `cm-142`'s pin; *Set up* finds it. A PR's merge commit sits above the sync's, so the newest merge is the wrong one
+  - **Not `git merge-base main upstream/main`:** it agrees only while the last sync took upstream `main`. A release cut off `main` (`v0.65.2.2` is one) isn't on `upstream/main`, so after a sync onto one the merge base drops that release's own commits, and every tool counts them as fork changes
 - **The target is Tom's call, every sync.** `cm-97` took upstream's release `v0.64.25`. `cm-142` took upstream `main` at `3167a90f59ad`, because no release was newer than one the tip already carried
 - **One sync merges one upstream commit.** A newer one is the next sync, unless Tom re-targets this one, as he did `cm-142` before its build
 
@@ -27,7 +28,8 @@ Each sync is its own feature, with its own brief, run through the session lifecy
 - **GitHub Actions is off for `rigelblu/cmux-rbf` before any push,** and stays off until `rbf/scripts/disarm-workflows.py` has run on the sync's line (Tom, 2026-11-16). Save the setting before changing it: `gh api repos/rigelblu/cmux-rbf/actions/permissions > $SYNC_T/policy-actions-before.json`
 - **Fetch narrowly, never `jj git fetch` of `origin`,** which deletes merged branches and abandons their commits
   - `git --git-dir=$SYNC_GIT_DIR fetch --no-tags origin main`
-  - `git --git-dir=$SYNC_GIT_DIR fetch --no-tags --no-recurse-submodules upstream main`, and a release tag by name when Tom picks one
+  - `git --git-dir=$SYNC_GIT_DIR fetch --no-tags --no-recurse-submodules upstream main`
+  - a release tag by name, before step 1 measures it: `REL=$(git -c versionsort.suffix=- --git-dir=$SYNC_GIT_DIR ls-remote --tags --sort=-v:refname upstream 'v*' | awk '!/\^\{\}/ && !/refs\/tags\/.*-/ {sub(/.*refs\/tags\//, ""); print; exit}')` names the newest release, skipping prereleases like `v1.38.1-rc1` (`v1.38.1` on 2026-11-29), then `git --git-dir=$SYNC_GIT_DIR fetch --no-tags --no-recurse-submodules upstream "refs/tags/$REL:refs/tags/$REL"`
   - then `jj -R $SYNC_W git import`, and log the operation: jj books an import to whichever workspace runs the next command
 - **Log every jj write's operation id to `$SYNC_T/ops.txt`, and undo with `jj op revert <id>`.** `jj op restore` rolls back every session's operations, so it never runs beside a live session
 - **Leave the shared ghostty checkout alone until landing.** Every jj workspace's `ghostty` links to `<default checkout>/ghostty`. `dev.sh` refuses to build a tree whose recorded ghostty isn't that checkout's commit, so moving it stops Tom's builds
@@ -41,11 +43,13 @@ export SYNC_GIT_DIR="$(jj --ignore-working-copy git root)"       # the shared gi
 export SYNC_W=/Volumes/tom-ssd/src/worktrees/cmux-rbf/$SYNC_ID   # the sync's jj workspace
 export SYNC_TOOLS=<this checkout>/rbf/skills/cmux-rbf-upstream-sync/scripts
 export PRE="$(git --git-dir=$SYNC_GIT_DIR rev-parse main)"       # the fork before the sync
-export BASE="$(git --git-dir=$SYNC_GIT_DIR merge-base main upstream/main)"   # the last sync point
+LAST_SYNC="$(git --git-dir=$SYNC_GIT_DIR log --merges --format='%H %s' main | awk '$2 == "sync" && $3 == "|" {print $1; exit}')"   # the newest sync merge
+export BASE="$(git --git-dir=$SYNC_GIT_DIR rev-parse "${LAST_SYNC:?no sync merge on main}^2")"   # the last sync point: the upstream commit it took
+export CMUX_ZIG="$(bash -c 'source rbf/scripts/lib/rbf-zig.sh && rbf_ensure_zig --required >/dev/null 2>&1 && printf %s "$CMUX_ZIG"')"   # from this checkout's root: the zig ghostty pins, for run-batches.sh
 export UP=<the target commit>                                    # after Tom's pick
 export SYNC_MEASURE=$SYNC_T/measure/<name>                       # step 1's measure.sh folder for this PRE and UP; classify.py reads it
 ```
-A tool that needs one of these refuses to start without it. `references/tools.md` lists the optional ones each tool also reads.
+A tool that needs one of these refuses to start without it. `references/tools.md` lists the optional ones each tool also reads. Before going on, `git --git-dir=$SYNC_GIT_DIR log -1 --format='%h %s' $LAST_SYNC` must name the last sync.
 
 Then make the four checkouts. `references/setup.md` has the commands:
 - **The sync's jj workspace,** bookmark `tom-rigelblu/$SYNC_ID`, build-id `$SYNC_ID`, with git's conflict markers for this workspace only
@@ -57,21 +61,56 @@ And one cmux terminal tab, titled `$SYNC_ID tests`, in a cmux workspace whose ti
 
 # 🔵⋯ The steps, in order
 A step that fails stops before it writes. `references/tools.md` says what each tool reads and prints.
-1. **Measure.** `$SYNC_TOOLS/measure.sh $PRE <candidate> --out $SYNC_T/measure/<name>` counts commits, conflicted paths and moved files, and names the fork features each conflict touches, before any merge exists. `$TARGET` set: measure it and go on. Unset: measure the newest release and the tip, and ask Tom for the target with both summaries in front of him
+1. **Measure.** `$SYNC_TOOLS/measure.sh $PRE <candidate> --out $SYNC_T/measure/<name>` counts commits, conflicted paths and moved files, and names the fork features each conflict touches, before any merge exists. `$TARGET` set: measure it and go on. Unset: fetch the newest release's tag (*Fetch narrowly*, above), measure it and the tip, and ask Tom for the target with both summaries in front of him. Then build the moved map from the target's folder, which `classify.py`, `run-instruments.sh`, `ledger-audit.py` and `roster-check.py` read. An empty map means no fork-edited file moved:
+   ```sh
+   command cp -f $SYNC_MEASURE/moved-fork-edited.txt $SYNC_T/moved-map.tsv               # old<TAB>new
+   awk -F'\t' '{print "s|^" $1 ":|" $2 ":|"}' $SYNC_T/moved-map.tsv > $SYNC_T/moved-map.sed   # rewrites a path: prefix
+   ```
 2. **Build pure upstream first.** It shows whether the target compiles under this Mac's Xcode, and separates toolchain errors from resolution errors before anyone resolves. A target that won't build, or has a half-finished refactor in a file the fork touches, goes back to Tom for another pick
 3. **Build and test the pre-sync control.** Its per-class results are what the merge's reds are compared against, by test name
-4. **Ghostty.** Merge upstream's ghostty commit (`git --git-dir=$SYNC_GIT_DIR ls-tree $UP ghostty`) into the fork's ghostty, in its worktree. Keep the merged tree uncommitted over the recorded commit until the pointer bump (`rbf/AGENTS.md`, *Traps*). It reaches `rigelblu/ghostty-rbf` by its own PR, on Tom's word, before the parent pointer moves
-5. **Bonsplit.** The fork holds it as a subtree at `Packages/macOS/Bonsplit`; upstream pins it as the submodule `vendor/bonsplit`. `git subtree pull` the commit upstream's `vendor/bonsplit` gitlink names, from `https://github.com/manaflow-ai/bonsplit.git`. `vendor/bonsplit` and `homebrew-cmux` stay deleted
-6. **Merge.** `jj -R $SYNC_W new main $UP`, `main` first so it stays the first parent. Log the operation. Then `jj -R $SYNC_W resolve --list -r @ > $SYNC_T/conflicts-real.txt`: work from that list; the trial lists are measurements only. If jj can't update the working copy over the `ghostty` symlink, `cm-142`'s section of `references/what-to-keep.md` has the repair
+4. **Ghostty.** Merge upstream's ghostty commit (`git --git-dir=$SYNC_GIT_DIR ls-tree $UP ghostty`) into the fork's ghostty, in its worktree, and commit the merge on `$SYNC_ID-ghostty`: S18 reads that branch. Then put the worktree's `HEAD` back on the recorded commit, with the merged tree as uncommitted content, so `dev.sh` keeps building (`references/setup.md`, *The ghostty worktrees*, has the commands). It reaches `rigelblu/ghostty-rbf` by its own PR, on Tom's word, before the parent pointer moves
+5. **Bonsplit.** The fork holds it as a subtree at `Packages/macOS/Bonsplit`; upstream pins it as the submodule `vendor/bonsplit`. Merge it with git plumbing, as `cm-142` did. Don't use `git subtree pull`: it needs a git working tree, which a jj workspace isn't, and no Bonsplit catch-up since the subtree's add on 2026-07-31 has used it, so it would merge from that add's `bfaefdfd2`. The base is the Bonsplit commit `$BASE`'s `vendor/bonsplit` names, the one the fork caught up to at the last sync:
+    ```sh
+    BS0=$(git --git-dir=$SYNC_GIT_DIR ls-tree $BASE vendor/bonsplit | awk '{print $3}'); BSUP=$(git --git-dir=$SYNC_GIT_DIR ls-tree $UP vendor/bonsplit | awk '{print $3}')
+    git --git-dir=$SYNC_GIT_DIR fetch https://github.com/manaflow-ai/bonsplit.git $BS0 $BSUP
+    OURS=$(git --git-dir=$SYNC_GIT_DIR commit-tree "$(git --git-dir=$SYNC_GIT_DIR rev-parse ${PRE}:Packages/macOS/Bonsplit)" -p $BS0 -m "zz bonsplit fork copy ($SYNC_ID, unreferenced)")
+    mkdir -p $SYNC_T/bonsplit; git --git-dir=$SYNC_GIT_DIR merge-tree --write-tree --name-only $OURS $BSUP > $SYNC_T/bonsplit/merge-tree.out
+    export BSM=$(head -1 $SYNC_T/bonsplit/merge-tree.out); awk 'NR>1 && /^$/{exit} NR>1' $SYNC_T/bonsplit/merge-tree.out > $SYNC_T/bonsplit/conflicts.txt
+    ```
+    `$BSM` is the merged tree, with conflict markers in each path `conflicts.txt` lists. `partition.py` reads that list, and an empty file means none. Keep the braces in `${PRE}:`: zsh reads `$PRE:P` as a modifier. On `cm-142`'s commits these lines give its 6 conflicted paths, and its tree `ebdb4168` given its own `OURS` (the markers name that commit). Once step 6's merge exists, put `$BSM` into its working copy, removing the files upstream removed:
+    ```sh
+    B=$SYNC_W/Packages/macOS/Bonsplit
+    comm -23 <(git --git-dir=$SYNC_GIT_DIR ls-tree -r --name-only ${PRE}:Packages/macOS/Bonsplit | sort) <(git --git-dir=$SYNC_GIT_DIR ls-tree -r --name-only $BSM | sort) | (cd $B && while IFS= read -r f; do command rm -f -- "$f"; done)
+    git --git-dir=$SYNC_GIT_DIR archive $BSM | tar -x -C $B
+    ```
+    `vendor/bonsplit` and `homebrew-cmux` stay deleted
+6. **Merge.** First check `main` hasn't moved since *Set up* read `PRE`: `[ "$(git --git-dir=$SYNC_GIT_DIR rev-parse main)" = "$PRE" ]`. If it moved, the measures, the control and every list were made against the old `main`: tell Tom, and re-run *Set up* and steps 1–5 on the new one. Then `jj -R $SYNC_W new $PRE $UP -m "sync | take upstream cmux <target> without losing what this fork adds (#$SYNC_ID)"`, `PRE` first so `main` stays the first parent. Both earlier syncs used that subject, and the next sync's *Set up* finds its base by it. Log the operation. Then `(cd $SYNC_W && jj resolve --list -r @) > $SYNC_T/conflicts-real.txt`, from inside the workspace: jj prints each path relative to the shell's folder, and from anywhere else `classify.py` files every path as deleted by the fork. Work from that list; the trial lists are measurements only. If jj can't update the working copy over the `ghostty` symlink, `cm-142`'s section of `references/what-to-keep.md` has the repair
 7. **Classify.** `classify.py` turns the conflict list into the resolution ledger, `$SYNC_T/resolution-ledger.tsv`: one row per path, with its kind and a proposed strategy. `partition.py` splits the paths into disjoint sets, one per resolver; write its `SETS` for this sync
-8. **Resolve.** One writer per file. Keep the fork's side of every `cmux-rbf: pruned upstream text` hunk. Each resolver reports the strategy it used, and sends an unsure row to the lead. Run `python3 rbf/scripts/disarm-workflows.py .github/workflows` on the sync's line
+8. **Resolve.** One writer per file. Keep the fork's side of every `cmux-rbf: pruned upstream text` hunk. Each resolver reports the strategy it used, and sends an unsure row to the lead. Run `python3 $SYNC_W/rbf/scripts/disarm-workflows.py $SYNC_W/.github/workflows`, on the merge's own workflow folder
 9. **Compile.** `make build` in `$SYNC_W`. Class each fix: a resolution error, a toolchain repair recorded as upstream's, or the fork adapting to a changed upstream API
-10. **Run the instruments.** `run-instruments.sh <merge>` runs every read-only check and writes a PASS/FAIL summary. A clean merge still drops fork lines: `fork-delta.py` finds fork lines that vanished from files that merged cleanly, `readded-lines.py` and `doubled-blocks.py` find what a three-way merge keeps without a conflict, and `fork-caller-sweep.py` finds fork code that lost its callers. `upstream-delta.py` checks upstream's own changes arrived. Every hit becomes a ledger row or a defect, and `ledger-audit.py` proves the ledger accounts for every path and every listed line
-11. **Test three trees.** The merge, the pre-sync control and upstream, each through `run-tests.sh`, in the batches `run-batches.sh` runs. `compare-tests.py` reads each test across the three:
+10. **Run the instruments.** `run-instruments.sh` runs unedited, under `cm-142`'s scenario numbers. Two inputs are this sync's to write: add the markers of the features shipped since the last sync to `references/fork-markers.txt`, and name the lists this sync's own scenarios wrote, one per line, in `$SYNC_T/s19-lists.txt` (an empty file when there are none). Then the merge's id and the line lists it reads from `$SYNC_T`. `measure.sh` already ran `readded-lines.py` with these arguments, so its list is a copy:
+    ```sh
+    export MERGED="$(jj -R $SYNC_W log -r @ --no-graph -T commit_id)"   # no --ignore-working-copy: jj snapshots steps 8–9's edits first
+    command cp -f $SYNC_MEASURE/readded.txt $SYNC_T/s44-readded.txt
+    python3 -I $SYNC_TOOLS/doubled-blocks.py $BASE $PRE $UP $MERGED $SYNC_MEASURE/both-changed.txt > $SYNC_T/s43-doubled.txt
+    GG=$SYNC_GIT_DIR/modules/ghostty                                      # ghostty's two, from its own git dir
+    GB=$(git --git-dir=$SYNC_GIT_DIR ls-tree $BASE ghostty | awk '{print $3}'); GF=$(git --git-dir=$SYNC_GIT_DIR ls-tree $PRE ghostty | awk '{print $3}'); GU=$(git --git-dir=$SYNC_GIT_DIR ls-tree $UP ghostty | awk '{print $3}')
+    comm -12 <(git --git-dir=$GG diff --name-only $GB $GF | sort) <(git --git-dir=$GG diff --name-only $GB $GU | sort) > $SYNC_T/s43-ghostty-both.txt
+    python3 -I $SYNC_TOOLS/readded-lines.py $GB $GF $GU $SYNC_T/s43-ghostty-both.txt --git-dir $GG > $SYNC_T/s44-ghostty-readded.txt
+    python3 -I $SYNC_TOOLS/doubled-blocks.py $GB $GF $GU <the merged ghostty commit> $SYNC_T/s43-ghostty-both.txt --git-dir $GG > $SYNC_T/s43-ghostty-doubled.txt
+    ```
+    Then `run-instruments.sh $MERGED` runs every read-only check and writes a PASS/FAIL summary. A clean merge still drops fork lines: `fork-delta.py` finds fork lines that vanished from files that merged cleanly, `readded-lines.py` and `doubled-blocks.py` find what a three-way merge keeps without a conflict, and `fork-caller-sweep.py` finds fork code that lost its callers. `upstream-delta.py` checks upstream's own changes arrived. Every hit becomes a ledger row or a defect, and `ledger-audit.py` proves the ledger accounts for every path and every listed line
+11. **Test three trees.** First write the batch list `run-batches.sh` runs, `$SYNC_T/tests/batches.txt`: one batch per line, `<id><TAB><target><TAB><classes, space-separated>`, every class `test-classes.py` lists for each test target on `$PRE`, in batches that each finish inside 20 minutes (`cm-142`'s 8 are in `/Volumes/tom-ssd/tmp/cm-142/tests/batches.txt`). The control and the merge run the same list, and a batch split on one tree is split in the list for both. Then the merge, the pre-sync control and upstream, each through `run-tests.sh`, in the batches `run-batches.sh` runs. `compare-tests.py` reads each test across the three:
     - red on the merge and on the control: a base red, not the sync's
     - red on the merge and on upstream: upstream's
     - red on the merge only: the sync's. Rerun it alone before calling it new
-    - then `make test-packages`, and `feature-test-roster.py` with `roster-check.py`: every fork feature's tests still exist and still run
+    - then `make test-packages`, and the per-suite package runs S24 counts from, on both trees:
+      ```sh
+      python3 -I $SYNC_TOOLS/feature-test-roster.py --base $BASE --fork $PRE > $SYNC_T/feature-test-roster.tsv
+      bash $SYNC_TOOLS/run-package-suites.sh $SYNC_T/feature-test-roster.tsv $SYNC_W $SYNC_T/packages/merge/suites $SYNC_T/moved-map.tsv
+      bash $SYNC_TOOLS/run-package-suites.sh $SYNC_T/feature-test-roster.tsv <the control workspace> $SYNC_T/packages/control/suites
+      ```
+    - then `run-instruments.sh $MERGED` again, for S24: every fork feature's tests still exist and still run. A fork test class with no result in either tree fails it, unless a ledger rule row naming S24 says why
 12. **Run the fork's own checks.** Each feature section of `references/what-to-keep.md` names what to check after a sync. Also the three checks nothing runs for you (`rbf/AGENTS.md`, *A green result exists only if you personally produced it*), `python3 rbf/scripts/audit-workflows.py <merge>` (must pass), and the three copies of the fork's Claude hook settings
 13. **Carry state across.** Stage workspaces in the control app, carry them into the merge's app and back: `copy-id-state.sh`, then `compare-state.py`
 14. **Review cold.** A code review, a scope check and a brief reconcile, each by an agent that didn't resolve

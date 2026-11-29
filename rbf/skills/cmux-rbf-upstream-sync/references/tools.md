@@ -2,25 +2,30 @@
 title: The sync tools
 ---
 
-Every tool is in `../scripts/`. Each reads the values the skill's *Set up* exports (`SYNC_T`, `SYNC_GIT_DIR`, `SYNC_W`, `PRE`, `BASE`, `UP`), and refuses to start without the ones it needs. Run the Python ones with `python3 -I`.
+Every tool is in `../scripts/`. Each reads the values the skill's *Set up* exports (`SYNC_ID`, `SYNC_T`, `SYNC_GIT_DIR`, `SYNC_W`, `PRE`, `BASE`, `UP`, `SYNC_MEASURE`, `CMUX_ZIG`) and step 10's `MERGED`, and refuses to start without the ones it needs. Run the Python ones with `python3 -I`.
 
 They were written for `cm-142`, so their comments quote that sync's brief. "Scenario N" and `16_verification.md:<line>` say where a rule came from in that brief, not in this sync's. Each one passed a control on that sync's commits, recorded in `rb-drive/projects/v0.x/06_plan-execute/evidence-cm-142/tools/CONTROLS.md`.
 
 # 🔵⋯ Measure, before any merge (step 1)
 - **`measure.sh <pre> <up> [--jj] [--out <dir>]`** — sizes one sync. It prints commits each way; git's trial merge (conflicted paths, regions, lines inside markers, and the fork features touching each path); files changed per side; fork-edited files upstream moved; workflow triggers on each side; re-added lines; doubled blocks; lost l10n keys; each side's ghostty, Bonsplit, version and schemes; the fork's pruned-text markers and sync sections; and ghostty's own trial merge
   - `summary.txt` holds one line per measure, each with what it counted over
-  - `--jj` adds jj's own conflict count, from a trial merge made in `$SYNC_W` and abandoned at once. Its operations go to `$SYNC_T/ops.txt`. Without `--jj` it writes git objects only
+  - `--jj` adds jj's own conflict count, from a trial merge made in `$SYNC_W` and abandoned at once. Its operations go to `$SYNC_T/ops.txt`, found by the workspace's jj name: `SYNC_WS_NAME`, by default `$SYNC_W`'s folder name. A wrong name leaves them out, and the summary says so. Without `--jj` it writes git objects only
+  - its `moved-fork-edited.txt`, `readded.txt` and `both-changed.txt` are step 1's moved map and two of step 10's inputs
 - **`measure-conflicts.py`** — called by `measure.sh`: per conflicted path, its kind, its regions and lines inside markers, and the fork features whose commits touched it
 
 # 🔵⋯ Plan the resolution (step 7)
 - **`classify.py`** — turns `$SYNC_T/conflicts-real.txt` into `$SYNC_T/resolution-ledger.tsv`, one path row each with a proposed strategy, plus `classify-detail.tsv` with the evidence for each. It reads `SYNC_MEASURE`, the `measure.sh` folder for this `PRE` and `UP`
-- **`partition.py`** — splits the resolver paths into disjoint sets, one resolver each, into `$SYNC_T/sets/`. Its `SETS` are `cm-142`'s: write this sync's before running it
+- **`partition.py`** — splits the resolver paths into disjoint sets, one resolver each, into `$SYNC_T/sets/`. Its `SETS` are `cm-142`'s: write this sync's before running it. It also reads step 5's `$SYNC_T/bonsplit/conflicts.txt`
 
 # 🔵⋯ Instruments, after the merge (step 10)
 - **`run-instruments.sh <merged-rev | tree>`** — runs the instruments below on one revision and writes a summary, one line per check: PASS, FAIL, CHECK (a person reads the list) or NOT RUN
-  - Its list of checks and their expected lines are `cm-142`'s scenarios. Copy and adapt it to this sync's brief
-  - `RI_OUT` moves its output folder. `SYNC_GHOSTTY_WT` and `SYNC_GHOSTTY_BRANCH` name the ghostty worktree and branch its ghostty check reads; without them that check is NOT RUN
-  - `SYNC_S4_TRIAGE` names this sync's triage of the caller sweep's lost callers (`cm-142`'s was `$T/triage/s4-triage.py`); without it `S4-explained` is NOT RUN
+  - Run it unedited. Its checks keep `cm-142`'s scenario numbers. What the commits give, it works out from them: the fork's pre-sync ghostty commit, the catalog count, `PRE`'s pruned-text count, the workflow files the merge should hold (upstream's, minus the fork's deletions since `$BASE`, plus its additions)
+  - What a sync decides, it reads from files. The marker list S8 checks is [`references/fork-markers.txt`](fork-markers.txt): add the markers of the features shipped since the last sync. The lists this sync's own scenarios wrote for S19 are named one per line in `$SYNC_T/s19-lists.txt`, empty when there are none: a name, `s33-incoming`, reads `$SYNC_T/s33-incoming.txt`, and `#` lines are comments. Without that file S19 is NOT RUN
+  - S9 expects exactly upstream's workflow files, minus the fork's deletions since `$BASE`, plus its additions. A file both sides renamed differently fails it by one: check the merge kept the fork's name
+  - It reads step 1's moved map and step 10's line lists from `$SYNC_T`, and stops when the moved map isn't there
+  - `RI_OUT` moves its output folder. `RI_SKIP="S3 S14"` skips those scenarios' real runs. `RI_RESULTS` (default `$SYNC_T/tests/merge`) and `RI_PKG` (default `$SYNC_T/packages/merge`) name the test results S24 reads
+  - `SYNC_GHOSTTY_WT` names the ghostty worktree its two ghostty checks read, and `SYNC_GHOSTTY_BRANCH` the branch there (default `$SYNC_ID-ghostty`). Without `SYNC_GHOSTTY_WT` both are NOT RUN
+  - `SYNC_S4_TRIAGE` names this sync's triage of the caller sweep's lost callers (default `$SYNC_T/triage/s4-triage.py`, where `cm-142` kept its). `S4-explained` is NOT RUN when that file doesn't exist
 - **`s8-explained.py`** and **`s12-explained.py`** — read the pruned-text marker check and the default-value diffs against the ledger: each listed line needs a ledger row, an upstream default taken, or a fork Decision
 - **`fork-delta.py`** — does the fork's own change survive? Per file, it compares the fork's change before the sync with its change after, and lists fork additions lost and fork removals undone. This is what finds fork lines gone from files that merged cleanly
 - **`upstream-delta.py`** — did upstream's change arrive? Per file both sides changed, it compares upstream's change with what the merge took
@@ -39,12 +44,19 @@ They were written for `cm-142`, so their comments quote that sync's brief. "Scen
   - it types the command into the cmux tab `$SYNC_ID tests`, in the workspace whose title starts `$SYNC_ID |` (or `SYNC_TEST_WS_TITLE`, or `RUN_WS=workspace:<n>`), an Aqua session, because Xcode's test launcher fails from an agent's Background shell
   - it waits while any test run is live, scrubs the tab's agent and cmux variables (`scrub-env.zsh`), and bounds the run at 20 minutes (`bounded.pl`, exit 124)
   - it prints the log path and the exit code. `SYNC_CMUX_CLI` and `SYNC_CMUX_SOCK` name the app the tab lives in; the default is the dogfood app
-- **`run-batches.sh <tree> <checkout> [BUILD_ID] [batch …]`** — runs `$SYNC_T/tests/batches.txt`'s batches on one tree through `run-tests.sh`, and saves each batch's results as JSON
-- **`compare-tests.py <control-dir> <upstream-dir> <merge-dir> …`** — reads each test as pass, fail, absent or not run in each tree, matched by class and method, and gives one reading per test
+  - `SYNC_TEST_TAB` renames the tab. `RUN_NAME` names the log, `RUN_TIMEOUT_MIN` moves the bound (default 20), `RUN_RESULTS_JSON` saves the run's test results there, and `RUN_PASS_ENV` names more variables to carry into the tab (`CMUX_ZIG` always goes)
+- **`run-batches.sh <tree> <checkout> [BUILD_ID] [batch …]`** — runs `$SYNC_T/tests/batches.txt`'s batches on one tree through `run-tests.sh`, and saves each batch's results as JSON. It needs `CMUX_ZIG`
+- **`compare-tests.py <control-dir> <upstream-dir> <merge-dir> …`** — reads each test as pass, fail, absent or not run in each tree, matched by class and method, and gives one reading per test. It names each by its identifier, `Type/function`, so the type is the one `-only-testing` takes for the rerun. It stops when a folder doesn't exist, or the control's or the merge's holds no result
+- **`roster-check.py`** fails S24 the same way when either side's results hold nothing. A fork test class with no result in either tree fails S24 too, unless a ledger `rule` row whose `line or hunk` starts `checks: S24` and whose path prefixes the class's file says why (Tom, 2026-11-29). A rule row without `checks:` doesn't settle it
+  - A class with merge results and no control result fails it as `merge only`, since it can't be judged shrunk: rerun the control's empty or missing batches. The same S24 rule rows settle it
+  - It names suites and tests by their identifiers, never by the display name a Swift Testing `@Suite("…")` or `@Test("…")` gives them. Reading display names, it counted 196 of `cm-142`'s 637 classes as not run; 5 of them really were
+- **`run-package-suites.sh <roster.tsv> <tree root> <out dir> [<moved-map.tsv>]`** — runs each fork test suite under `Packages/` alone, the per-suite logs S24 counts a package suite's tests from. Run it on the merge's tree (with the moved map) into `$SYNC_T/packages/merge/suites`, and on the control's into `$SYNC_T/packages/control/suites`
+  - `SYNC_PKG_SKIP` (default `Packages/macOS/CmuxFoundation`, whose test target doesn't compile under Xcode 27) names the packages left out; their suites need an S24 rule row. `SYNC_SPM` holds SwiftPM's builds, so no tree gets a `.build`
 - **`test-classes.py <git-dir> <rev> <dir>`** — the test classes and suites under a folder at a revision, named as `-only-testing` names them
 - **`feature-test-roster.py --base B --fork P`** — for each `#cm-N`, the test files and classes its commits changed. **`roster-check.py`** then proves each still exists on the merge and still ran
-- **`run-pi-functions.py <path to test_codex_feed_hooks.py>`** — runs that file's Pi test functions one by one, because its own `main()` stops early on a Codex check
-- **`a11a.py`** — replays recorded Claude hook payloads for AskUserQuestion and ExitPlanMode through two CLI builds, and diffs everything each one did
+  - A test class is an `XCTestCase` subclass, or a type that carries `@Suite` or holds an `@Test`. It reads past string literals and `import` lines: before 2026-11-29 a one-line `@Suite(…) struct X {`, a `"{"` in a string, or `import struct M.T` made it list 9 helper types and drop 10 real suites
+- **`run-pi-functions.py <path to test_codex_feed_hooks.py>`** — runs that file's Pi test functions one by one, because its own `main()` stops early on a Codex check. `RUN_PI_TIMES` prints each one's time, `RUN_PI_TRACEBACK` each failure's traceback
+- **`a11a.py`** — replays recorded Claude hook payloads for AskUserQuestion and ExitPlanMode through two CLI builds, and diffs everything each one did. `A11A_STAMP`, `A11A_STAMP_LABELS` and `A11A_ROW_LABELS` exist for its controls
 
 # 🔵⋯ Carry state across (step 13)
 - **`copy-id-state.sh <from bundle id> <to bundle id>`** — copies one app's workspaces and state to another bundle id, by the installer's own id rule (`rbf/scripts/lib/rbf-id-match.sh`). It refuses while either app runs (`SYNC_APP_RE`; the default matches the sync's two tagged apps)

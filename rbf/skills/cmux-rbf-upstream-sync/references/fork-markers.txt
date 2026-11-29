@@ -1,0 +1,23 @@
+# The fork markers S8 checks survive a sync: `run-instruments.sh` joins these lines with `|` into one extended regex
+# and lists every (file, line) holding one on PRE that the merge no longer has. One alternative per line, as ERE
+# (escape `.` and `(`). A line starting `# ` (a space after the hash) is a comment; a marker may start with `#`.
+# Hand-picked, not built from every `cm-N` tag: that flagged 37 more vanished lines on cm-142's tree, the 2 traced
+# were reformatting, and S3 already checks every fork line (cm-97.2, Tom, 2026-11-29). Before a sync, add the
+# markers of the features shipped since the last one, the ones a merge must not drop. These are cm-142's.
+cmux-rbf: pruned upstream text
+#cm-106
+#cm-128\.3
+changed on purpose \(#cm-128\.4\)
+cm-128\.6
+cm-128\.16
+#cm-137\.2
+#cm-124\.2
+cm-128\.19
+cm-143
+cm-128\.13
+#cm-124\.5
+#cm-124\.6
+cm-136\.9
+cm-126\.15
+Send to Back of Unread Queue
+newest notification back

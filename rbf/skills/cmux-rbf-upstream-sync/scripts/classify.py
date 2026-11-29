@@ -7,22 +7,21 @@ measure's conflict regions, and each path's three sides from git. Writes:
   $T/classify-detail.tsv     one row per path with the evidence for its strategy
 Strategy is a proposal; the resolver reports the one it used.
 """
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 from collections import defaultdict
 
 T = os.environ.get("SYNC_T") or sys.exit("set SYNC_T to this sync's work folder")
 G = os.environ.get("SYNC_GIT_DIR") or sys.exit('set SYNC_GIT_DIR: export SYNC_GIT_DIR="$(jj --ignore-working-copy git root)"')
-BASE = os.environ.get("BASE") or sys.exit("set BASE: the last sync point, git merge-base main upstream/main")
+BASE = os.environ.get("BASE") or sys.exit("set BASE: the last sync point, see the skill Set up")
 PRE = os.environ.get("PRE") or sys.exit("set PRE: the fork main before the sync")
 UP = os.environ.get("UP") or sys.exit("set UP: the upstream commit merged")
 M = os.environ.get("SYNC_MEASURE") or sys.exit("set SYNC_MEASURE: the measure.sh --out folder for this PRE and UP")
 
-MARKERS = [
-    "cmux-rbf: pruned upstream text", "#cm-106", "#cm-128.3", "changed on purpose (#cm-128.4)",
-    "cm-128.6", "cm-128.16", "#cm-137.2", "#cm-124.2", "cm-128.19", "cm-143", "cm-128.13",
-    "Send to Back of Unread Queue", "newest notification back", "#cm-124.5", "#cm-124.6",
-    "cm-136.9", "cm-126.15",
-]
+# The same list run-instruments.sh's S8 checks, from references/fork-markers.txt: one ERE alternative per line, read
+# here as the literal text it matches (its `\.` and `\(` unescaped); `# ` lines are comments (2026-11-29)
+_MF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "references", "fork-markers.txt")
+MARKERS = [re.sub(r"\\(.)", r"\1", l.rstrip("\n")) for l in open(_MF)
+           if l.strip() and not l.startswith("# ") and l.rstrip("\n") != "#"]
 
 
 def git(*args, check=False):
