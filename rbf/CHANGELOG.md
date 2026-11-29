@@ -6,6 +6,17 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.35.1 (2026-11-29) — #cm-146.1
+
+*See a Markdown pane's content after you drag its only tab into another pane, instead of a blank pane you had to maximize. The only change from v0.35.0.*
+
+## 🟠⋯ Fixed for End Users
+- 2026-11-29 - fix | see my Markdown pane's content after I drag its only tab into another pane, without maximizing it (#cm-146.1). Dragging a Markdown tab out of a pane where it was the only tab closes that pane, and the pane in its new place could show its header over an empty body until you maximized it. It now shows its content. A blank Markdown pane now means an empty file
+
+## 🟠⋯ Known Issues
+- Only the drag above is proven to have caused the blank pane. The first report, `chat.md` in a group chat, may have come another way; that is being watched in everyday use of this build (#cm-146.1)
+- A second `cmux markdown open` into a workspace that already shows a Markdown pane, or into a three-pane workspace, fails with `Failed to create markdown panel`. Found while reproducing this bug; not fixed here, tracked as #cm-147
+
 # 🔵⋯ v0.35.0 (2026-11-29) — #cm-142.1, #cm-142.2, #cm-142.3, #cm-145, #cm-126.15, #cm-73.32, #cm-141.1
 
 *Run upstream cmux's `main` as of 2026-11-22, two months of upstream fixes past v0.64.25, with every fork feature kept; and go back to the app you had before an install with one command. And see cmux follow every Mac switch between Light and Dark, however it was launched.*
