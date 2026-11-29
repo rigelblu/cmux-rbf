@@ -73,3 +73,61 @@ struct UnreadQueueTests {
         #expect(stops.map(\.newest.id) == [other.id])
     }
 }
+
+/// cm-128.22 (Scenario 233): the app names panes that go first; every other pane keeps `.11`'s order.
+@Suite("UnreadQueue goes first")
+struct UnreadQueueGoesFirstTests {
+    private func snapshot(_ tab: UUID, _ surface: UUID, at seconds: TimeInterval) -> NotificationNavSnapshot {
+        NotificationNavSnapshot(id: UUID(), tabId: tab, surfaceId: surface, isRead: false,
+                                queuedAt: Date(timeIntervalSince1970: seconds), clickAction: nil)
+    }
+
+    @Test("named panes go first, oldest first among them; the rest follow in the old order")
+    func namedPanesGoFirst() {
+        let tab = UUID(), a = UUID(), b = UUID(), c = UUID()
+        let notifications = [snapshot(tab, a, at: 601), snapshot(tab, b, at: 1_200), snapshot(tab, c, at: 1_800)]
+        let named: Set<UUID> = [b, c]
+        let stops = UnreadQueue.stops(in: notifications, goesFirst: { stop in
+            if case .workspace(_, let surface) = stop.target, let surface { return named.contains(surface) }
+            return false
+        })
+        #expect(stops.map(\.target) == [.workspace(tabId: tab, surfaceId: b), .workspace(tabId: tab, surfaceId: c),
+                                        .workspace(tabId: tab, surfaceId: a)])
+        #expect(stops.map(\.goesFirst) == [true, true, false])
+    }
+
+    @Test("none named: the order is oldest first, the same as without the argument")
+    func noneNamedChangesNothing() {
+        let tab = UUID()
+        let notifications = [snapshot(tab, UUID(), at: 300), snapshot(tab, UUID(), at: 100), snapshot(tab, UUID(), at: 200)]
+        let without = UnreadQueue.stops(in: notifications)
+        let with = UnreadQueue.stops(in: notifications, goesFirst: { _ in false })
+        #expect(with == without)
+        #expect(with.map(\.queuedAt.timeIntervalSince1970) == [100, 200, 300])
+        #expect(with.allSatisfy { !$0.goesFirst })
+    }
+
+    @Test("the closure reads the built stop: its newest notification and its place")
+    func theClosureSeesTheStop() {
+        let tab = UUID(), old = UUID(), new = UUID()
+        let notifications = [snapshot(tab, new, at: 900), snapshot(tab, old, at: 100)]
+        var seen: [Date] = []
+        _ = UnreadQueue.stops(in: notifications, goesFirst: { stop in seen.append(stop.queuedAt); return stop.newest.surfaceId == new })
+        #expect(Set(seen) == [Date(timeIntervalSince1970: 900), Date(timeIntervalSince1970: 100)])
+        let first = UnreadQueue.stops(in: notifications, goesFirst: { $0.newest.surfaceId == new }).first
+        #expect(first?.target == .workspace(tabId: tab, surfaceId: new))
+    }
+
+    @Test("a named pane with a tie keeps the old tie-break among the named")
+    func tieAmongNamed() {
+        let tab = UUID(), x = UUID(), y = UUID()
+        let low = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let high = UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFE")!
+        let first = NotificationNavSnapshot(id: high, tabId: tab, surfaceId: x, isRead: false,
+            queuedAt: Date(timeIntervalSince1970: 5), clickAction: nil)
+        let second = NotificationNavSnapshot(id: low, tabId: tab, surfaceId: y, isRead: false,
+            queuedAt: Date(timeIntervalSince1970: 5), clickAction: nil)
+        let stops = UnreadQueue.stops(in: [first, second], goesFirst: { _ in true })
+        #expect(stops.map(\.tieBreakId) == [low, high])
+    }
+}

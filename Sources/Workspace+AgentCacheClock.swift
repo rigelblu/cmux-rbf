@@ -60,6 +60,13 @@ extension Workspace {
         return true
     }
 
+    /// Whether ⌘⇧U puts the pane first: its clock is orange or red while it waits for him or holds a finished turn. A working or
+    /// errored pane warns on its row but never goes first, since only his answer renews the panes this keeps. (cm-128.22)
+    func cacheWarns(panelId: UUID) -> Bool {
+        guard let clock = waitingAgentCacheClocks().first(where: { $0.panelId == panelId }) else { return false }
+        return clock.state == .orange || clock.state == .red
+    }
+
     /// The clocks of panes whose Claude agent waits for input or holds a finished turn now (`countsAsWaiting`): ⌘⇧U's set.
     func waitingAgentCacheClocks() -> [AgentCacheClockEntry] {
         agentCacheClocks { $0.countsAsWaiting($1) }

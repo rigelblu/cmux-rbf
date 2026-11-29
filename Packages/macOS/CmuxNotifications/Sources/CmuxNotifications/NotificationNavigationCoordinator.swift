@@ -102,32 +102,38 @@ public final class NotificationNavigationCoordinator: NotificationDeliveryTermin
         )
     }
 
+    /// Told once per unread walk how many stops go first and how many there are (`cm-128.22`), so the app can log the order a press
+    /// walked. The package has no logger of its own.
+    public var queueObserver: ((_ goingFirst: Int, _ stops: Int) -> Void)?
+
     // MARK: Jump
 
-    /// The queue (cm-128.11); its grouping and order are ``UnreadQueue/stops(in:excludingPane:owningPanelId:)`` (cm-128.13, F2),
-    /// the one copy the store's Send to Back shares.
+    /// The queue (cm-128.11): ``UnreadQueue/stops(in:excludingPane:owningPanelId:goesFirst:)`` (cm-128.13, F2), whose grouping the
+    /// store's Send to Back shares; Send to Back names no stop to go first.
     private func unreadQueue(excludingPane excludedPane: UnreadQueueTarget?, mapsExclusionThroughOwningPanel: Bool) -> [UnreadQueueStop] {
         // (cm-128.13, step 4b R1 and step 7 R3) Only the exclusion the app derives for a put-back notification on the pane he's on maps
         // through the owning panel. ⌘⌃U's sent-back pane stays as `.11` had it: the store's Send to Back matches without the map, so a
         // mapped exclusion would skip a notification it never sent back.
-        if mapsExclusionThroughOwningPanel {
-            return UnreadQueue.stops(
-                in: store.orderedNotifications,
-                excludingPane: excludedPane,
-                owningPanelId: { unreadTargeting.owningPanelId(workspaceId: $0, surfaceId: $1) }
-            )
-        }
-        return UnreadQueue.stops(in: store.orderedNotifications, excludingPane: excludedPane)
+        let targeting = unreadTargeting
+        return UnreadQueue.stops(
+            in: store.orderedNotifications,
+            excludingPane: excludedPane,
+            owningPanelId: mapsExclusionThroughOwningPanel
+                ? { targeting.owningPanelId(workspaceId: $0, surfaceId: $1) }
+                : { _, surfaceId in surfaceId },
+            goesFirst: { targeting.cacheWarnsFirst($0) } // (cm-128.22)
+        )
     }
 
     /// Opens the pane that has been unread longest, returning the opened notification's id, or `nil`
     /// when nothing could be opened or a mark or restart summary opened instead (cm-128.11).
     ///
-    /// Order: the queue of panes with unread news, oldest first; then Dock-surface marks in the
+    /// Order: the queue of panes with unread news, the panes the app names first (`cm-128.22`) before the rest, each part oldest
+    /// first; then Dock-surface marks in the
     /// order the store lists them (oldest first); then workspace marks, as before. When the next stop
     /// is the pane he's on, the press reads it and goes to the one after; with nothing else, it
     /// reads it and stays. `excludedPane` is the pane ⌘⌃U just sent back: its notifications and
-    /// mark are skipped and never read. `openRestartSummary` is asked at each stop with that stop's
+    /// mark are skipped and never read. `openRestartSummary` is asked at each stop that doesn't go first with that stop's
     /// `queuedAt` (`nil` when no news stop is left): when an unread summary is as old, it opens it
     /// and the walk ends.
     @discardableResult
@@ -137,8 +143,11 @@ public final class NotificationNavigationCoordinator: NotificationDeliveryTermin
         openRestartSummary: ((_ before: Date?) -> Bool)? = nil
     ) -> UUID? {
         var staying: UUID?
-        for stop in unreadQueue(excludingPane: excludedPane, mapsExclusionThroughOwningPanel: mapsExclusionThroughOwningPanel) {
-            if openRestartSummary?(stop.queuedAt) == true { return nil }
+        let stops = unreadQueue(excludingPane: excludedPane, mapsExclusionThroughOwningPanel: mapsExclusionThroughOwningPanel)
+        queueObserver?(stops.filter(\.goesFirst).count, stops.count) // (cm-128.22)
+        for stop in stops {
+            // (cm-128.22) A summary older than a pane that goes first would open ahead of it, so such a stop isn't held for one.
+            if !stop.goesFirst, openRestartSummary?(stop.queuedAt) == true { return nil }
             // Asked before the open: opening moves focus, and the pane he lands on is not the one he was on.
             let hesHere = isFrontmostFocusedPane(stop.target)
             guard openNotification(stop.newest) else { continue }

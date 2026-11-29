@@ -26,6 +26,8 @@ public struct NotificationNavSnapshot: Sendable, Equatable, Identifiable {
     /// When the notification went unread: the pane's place in ⌘⇧U's queue, oldest first
     /// (`cm-128.11`). Reading it leaves it as it is; only Send to Back sets it to now.
     public let queuedAt: Date
+    /// When the notification was created (`cm-128.22`).
+    public let createdAt: Date
     /// The notification's click action, if any. When present the notification
     /// opens via ``NotificationClickRouting`` (a side effect such as revealing a
     /// path in Finder) rather than focusing a terminal surface.
@@ -50,6 +52,7 @@ public struct NotificationNavSnapshot: Sendable, Equatable, Identifiable {
     ///   - isRead: Whether the notification has already been read.
     ///   - queuedAt: When it went unread, its pane's place in the unread queue (`cm-128.11`).
     ///     Required: there is no honest default, and a default would leave ties to random ids.
+    ///   - createdAt: When it was created, for ``wasSentBack``; `queuedAt` when omitted (`cm-128.22`).
     ///   - clickAction: Side effect to perform instead of terminal navigation.
     ///   - scrollRow: Captured bottom-relative terminal scrollback row.
     ///   - scrollTotalRows: Total scrollback rows at capture time.
@@ -61,6 +64,7 @@ public struct NotificationNavSnapshot: Sendable, Equatable, Identifiable {
         retargetsToLiveSurfaceOwner: Bool = true,
         isRead: Bool,
         queuedAt: Date,
+        createdAt: Date? = nil,
         clickAction: NotificationNavClickAction?,
         scrollRow: Int? = nil,
         scrollTotalRows: Int? = nil,
@@ -73,11 +77,16 @@ public struct NotificationNavSnapshot: Sendable, Equatable, Identifiable {
         self.retargetsToLiveSurfaceOwner = retargetsToLiveSurfaceOwner
         self.isRead = isRead
         self.queuedAt = queuedAt
+        self.createdAt = createdAt ?? queuedAt
         self.clickAction = clickAction
         self.scrollRow = scrollRow
         self.scrollTotalRows = scrollTotalRows
         self.scrollRowSpaceRevision = scrollRowSpaceRevision
     }
+
+    /// Whether the notification's place was moved later than its creation, which only Send to Back does: the one sent-back
+    /// predicate (`cm-128.22`). A new notification on the pane ends the reading, a chosen limit of keeping nothing new on disk.
+    public var wasSentBack: Bool { queuedAt > createdAt }
 
     /// Whether the notification carries a click action.
     public var hasClickAction: Bool { clickAction != nil }

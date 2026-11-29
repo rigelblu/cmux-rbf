@@ -114,7 +114,7 @@ from a Cloud machine or a third Mac are not relayed, so nothing shows twice or l
 
 ## Navigation
 
-Use `Cmd+Shift+U` to jump to the unread pane that has waited longest; a pane that notifies again keeps its place. Use `Ctrl+Cmd+U` to send the current pane to the back, as the newest unread, and jump to the next oldest. Mark as Unread puts a notification back where it was in the queue. Both shortcuts are configurable in Settings > Keyboard Shortcuts and in `~/.config/cmux/cmux.json`.
+Use `Cmd+Shift+U` to jump to the unread pane that has waited longest; a pane that notifies again keeps its place. When a Claude agent that waits for you, or whose finished turn you haven't read, is about to go cold, its row shows an orange or red hourglass, and `Cmd+Shift+U` goes to it first. An agent that is still working or stopped on an error shows its hourglass too but doesn't go first. Use `Ctrl+Cmd+U` to send the current pane to the back, as the newest unread, and jump to the next oldest. Mark as Unread puts a notification back where it was in the queue. Both shortcuts are configurable in Settings > Keyboard Shortcuts and in `~/.config/cmux/cmux.json`.
 
 To send a workspace or pane you aren't on to the back without leaving where you are, right-click its row and choose **Send to Back of Unread Queue**, or right-click its tab and choose **Send to Back of Unread Queue**. **Mark as Unread** (`Cmd+Option+U`, or the row's or tab's menu) undoes reading one: it goes back where it was in the queue.
 

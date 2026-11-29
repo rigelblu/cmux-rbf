@@ -109,6 +109,10 @@ final class NotificationNavSeamAdapter:
         owner?.owningPanelId(workspaceId: workspaceId, surfaceId: surfaceId) ?? surfaceId
     }
 
+    func cacheWarnsFirst(_ stop: UnreadQueueStop) -> Bool { // (cm-128.22)
+        owner?.cacheWarnsFirst(stop) ?? false
+    }
+
     // MARK: NotificationOpenRouting
 
     func openRouted(
@@ -426,6 +430,14 @@ extension AppDelegate {
     /// else the panel itself; an unknown surface maps to itself.
     func owningPanelId(workspaceId: UUID, surfaceId: UUID) -> UUID {
         unreadJumpWorkspace(forTabId: workspaceId)?.surfaceOwnershipTarget(for: surfaceId)?.containerPanelID ?? surfaceId
+    }
+
+    func cacheWarnsFirst(_ stop: UnreadQueueStop) -> Bool { // (cm-128.22)
+        guard case .workspace(let tabId, _) = stop.target else { return false }
+        return UnreadQueueCacheOrder.warnsFirst(
+            stop, in: unreadJumpWorkspace(forTabId: tabId),
+            showsAgentActivity: SidebarWorkspaceDetailSettings(defaults: .standard).showAgentActivity,
+            owningPanelId: { [unowned self] in owningPanelId(workspaceId: $0, surfaceId: $1) })
     }
 
     // MARK: NotificationOpenRouting helpers
