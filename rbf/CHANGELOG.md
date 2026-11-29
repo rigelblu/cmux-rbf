@@ -6,14 +6,16 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.35.0 (2026-11-29) — #cm-142.1, #cm-142.2, #cm-142.3, #cm-145, #cm-126.15, #cm-73.32, #cm-141.1
+
+*Run upstream cmux's `main` as of 2026-11-22, two months of upstream fixes past v0.64.25, with every fork feature kept; and go back to the app you had before an install with one command. And see cmux follow every Mac switch between Light and Dark, however it was launched.*
+
+The fork's version moves from v0.34.2 to v0.35.0 in this release. `#cm-142`'s sync had its own heading, never cut, and is released here with the entries that sat in Unreleased.
+
 ## 🟠⋯ Added for End Users
 - 2026-11-20 - feat | see my agent's Agent Pane under the name I give that agent in `cmux.json`, and keep it there when I write back (#cm-126.15). Set `"agentPane": {"names": {"claude": "wg-still Outie", "*": "Agent Outie"}}`: each key is an agent, `*` covers every other agent, and the caption changes on the next save of the file. Each pane saves its agent, so the name holds when the agent exits, after Clear Agent State and through a restart. A name from Rename Tab still wins; with no name for its agent the pane reads "Agent Pane". "You wrote <time>" no longer appears on the caption
 - 2026-11-19 - feat | see how many workspaces sit in each status on its sidebar header, like `Next (5)`, folded or open (#cm-145). Nested workspace groups count; a status with no workspaces shows its name alone; a long name truncates before the number
 - 2026-10-24 - feat | watch a frame's motion play in my Figma pane's preview, not only see the still frame (#cm-73.32)
-
-# 🔵⋯ v<version> (<date>) — #cm-142.1, #cm-142.2, #cm-142.3
-
-*Run upstream cmux's `main` as of 2026-11-22, two months of upstream fixes past v0.64.25, with every fork feature kept; and go back to the app you had before an install with one command.*
 
 ## 🟠⋯ Changed for End Users
 - 2026-11-23 - feat | get upstream's fixes and features since September in my everyday cmux, without losing a fork feature (#cm-142.1). The fork now carries upstream `main` at `3167a90f59ad` (2026-11-22), 7,129 upstream commits past `v0.64.25` (2026-09-17), which it replaces. That is past upstream's newest release, `v0.65.2.2` (2026-10-27), and holds every fix that release had. **About now reports `0.65.2 (111)`**, upstream's version at that commit; before the sync it reported `0.64.25 (106)`
@@ -66,6 +68,9 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 - Upstream tests changed on purpose, and the rulings the next sync must keep: `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`, "The cm-142 sync"
 - Claude's hook settings now live in three copies that must match byte for byte: the CLI's builder, the Claude wrapper's literal and the wrapper test's generator. After any change to them, run `tests/test_claude_wrapper_generated_settings_fast_path.py` with `CMUX_CLI_BIN` set; `make test` doesn't. `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`, "Claude's hooks" (#cm-142.1)
 - `CLAUDE.md` now carries upstream's rule that an independent review subagent passes a PR's head before merge (`CLAUDE.md:79`), where the earlier text said second-model review is opt-in. Kept, because the fork prunes only CI claims from `CLAUDE.md`; it changes what an agent does before every merge (#cm-142.1)
+
+## 🟠⋯ Fixed for End Users
+- 2026-11-29 - fix | have every cmux launch follow my Mac's light/dark switches, however cmux was launched (#cm-141.1). Fixed: with Theme on System, cmux now follows the Mac's Light/Dark switches in every pane and the sidebar after any launch, including one in the background, like the first after a reboot. Before, such a launch stayed on the appearance the Mac had at launch until Theme was toggled. A port of upstream manaflow-ai/cmux#43124, credited to its author. Theme on Light or Dark is unchanged
 
 ## 🟠⋯ Known Issues
 - **Tests, compared:** every test that fails on the merge also fails on the pre-sync tree, so the sync adds no new red. `make test-packages` passes 15 of 16 packages, with 3 skips named by test; the one lint that fails also fails on the pre-sync tree (#cm-142.1)
