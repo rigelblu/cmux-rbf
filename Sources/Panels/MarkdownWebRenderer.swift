@@ -188,7 +188,13 @@ struct MarkdownWebRenderer: NSViewRepresentable {
         handOff?(webView.window == nil ? nil : webView)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> MarkdownWebHostView {
+        let host = MarkdownWebHostView(coordinator: context.coordinator)
+        host.adopt(makeOrReuseWebView(context: context), reason: "mount")
+        return host
+    }
+
+    private func makeOrReuseWebView(context: Context) -> MarkdownWebView {
         if let webView = context.coordinator.webView {
             if webView.superview != nil {
                 webView.removeFromSuperview()
@@ -268,7 +274,11 @@ struct MarkdownWebRenderer: NSViewRepresentable {
         return webView
     }
 
-    func updateNSView(_ nsView: WKWebView, context: Context) {
+    func updateNSView(_ host: MarkdownWebHostView, context: Context) {
+        guard let nsView = host.webView else { return }
+        // Before the visibility below, so it is applied to a web view that is
+        // back in the window.
+        host.reclaimIfOrphaned(reason: "update")
         // Re-bind panel metadata in case SwiftUI recreated the wrapper while
         // the panel-owned renderer session kept the same coordinator.
         context.coordinator.bind(panelId: panelId, workspaceId: workspaceId, filePath: filePath)
@@ -824,7 +834,17 @@ struct MarkdownWebRenderer: NSViewRepresentable {
         forMainFrameOnly: true
     )
 
-    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+    static func dismantleNSView(_ host: MarkdownWebHostView, coordinator: Coordinator) {
+        let webView = host.webView
+        host.unmount()
+        if let webView {
+            releaseWebView(webView, coordinator: coordinator)
+        }
+    }
+
+    /// Clears a web view's handlers when its mount goes away, unless it is the
+    /// panel's shared web view, which the next mount reuses.
+    static func releaseWebView(_ nsView: WKWebView, coordinator: Coordinator) {
         if let retainedWebView = coordinator.webView, retainedWebView === nsView {
             return
         }
@@ -858,6 +878,20 @@ struct MarkdownWebRenderer: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKURLSchemeHandler {
         var webView: MarkdownWebView?
+        /// Every live mount of this panel's renderer. Usually one; a pane
+        /// rebuild briefly makes two, and they share ``webView``.
+        let mountedHosts = NSHashTable<MarkdownWebHostView>.weakObjects()
+
+        /// Puts the web view into a mount that is in a window, after the mount
+        /// holding it went away. Without this the web view sits outside every
+        /// window until the remaining mount's next SwiftUI update, which may
+        /// not come: the pane reads blank meanwhile (`#cm-146`).
+        func rehomeWebView(reason: String) {
+            for host in mountedHosts.allObjects where host.reclaimIfOrphaned(reason: reason) {
+                return
+            }
+        }
+
         /// Set fresh on every SwiftUI update, because the coordinator
         /// outlives the wrapper struct that carries the closure.
         private var onSelectionChanged: ((MarkdownPageSelection?) -> Void)?
@@ -1921,5 +1955,72 @@ struct MarkdownWebRenderer: NSViewRepresentable {
             }
             return false
         }
+    }
+}
+
+/// The view SwiftUI holds for one mount of ``MarkdownWebRenderer``.
+///
+/// A panel has one web view, and every mount reuses it: the newest mount takes
+/// it. SwiftUI can make a second mount during a pane rebuild — dragging the
+/// only tab out of a pane, so the pane closes — that never reaches the window
+/// and is then removed. When the renderer handed SwiftUI the web view itself,
+/// that removal took the web view out of every window, and the mount still on
+/// screen kept updating a web view that was no longer inside it: a blank pane
+/// until a maximize remounted it (`#cm-146`).
+///
+/// Each mount now holds its own container, and the web view only ever sits
+/// inside one. A container in a window takes the web view back whenever the web
+/// view is outside every window: when it joins the window, on each update, and
+/// when the container holding the web view is removed.
+@MainActor
+final class MarkdownWebHostView: NSView {
+    private(set) weak var webView: MarkdownWebView?
+    private weak var coordinator: MarkdownWebRenderer.Coordinator?
+
+    init(coordinator: MarkdownWebRenderer.Coordinator) {
+        self.coordinator = coordinator
+        super.init(frame: .zero)
+        coordinator.mountedHosts.add(self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func adopt(_ webView: MarkdownWebView, reason: String) {
+        self.webView = webView
+        guard webView.superview !== self else { return }
+        webView.removeFromSuperview()
+        webView.frame = bounds
+        webView.autoresizingMask = [.width, .height]
+        addSubview(webView)
+#if DEBUG
+        cmuxDebugLog("markdown.host adopt reason=\(reason) inWindow=\(window != nil ? 1 : 0) size=\(Int(bounds.width))x\(Int(bounds.height))")
+#endif
+    }
+
+    /// Takes the web view back when this mount is in a window and the web
+    /// view is outside every window. A web view already showing in another
+    /// mount stays where it is, so two mounts never pass it back and forth.
+    @discardableResult
+    func reclaimIfOrphaned(reason: String) -> Bool {
+        guard let webView, window != nil, webView.window == nil else { return false }
+        adopt(webView, reason: reason)
+        return true
+    }
+
+    /// Called when SwiftUI removes this mount. Lets go of the web view if this
+    /// mount holds it, and hands it to a mount that is in a window.
+    func unmount() {
+        coordinator?.mountedHosts.remove(self)
+        guard let webView, webView.superview === self else { return }
+        webView.removeFromSuperview()
+        coordinator?.rehomeWebView(reason: "mountRemoved")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        reclaimIfOrphaned(reason: "joinedWindow")
     }
 }
