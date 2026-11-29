@@ -16,23 +16,35 @@ row:
   missing file    the file is not on M at its path, or at its --moved path
   missing class   the class is not declared in the merged file (same test-class rule as feature-test-roster.py)
   shrunk class    the merge's results hold fewer passed tests for the class than the control's
+  not run         the merge's results don't hold the class, and the control's hold no pass for it: no result there
+                  either, or only failures and skips (Tom, 2026-11-29: "Fail, fix the five (Recommended)"), unless
+                  a ledger `rule` row whose `line or hunk` names S24 (`checks: S24 …`) and whose path prefixes the file
+                  says why; that one is listed as `not run, explained`. A rule row without `checks:` doesn't settle it
+  merge only      the merge's results hold the class and the control's don't, so it can't be judged shrunk (Tom,
+                  2026-11-29: "Fail on merge-only (Recommended)"; step 11 runs the same list on both). The same S24 rule
+                  rows settle it, as `merge only, explained`
 Results: a `*.json` in a dir is `xcrun xcresulttool get test-results tests --format json` output; a test case counts
-for every suite on its path (so a nested `@Suite` counts under its own name too), and a test that failed in any run
+for every suite on its path (so a nested `@Suite` counts under its own name too), each named by its identifier, never
+by a display name, and a test that failed in any run
 of it is not passed. A `<Suite>.log` counts only for the class named `<Suite>`: each distinct
 `Test <name>(…) passed` (Swift Testing) or `Test Case '-[<module>.<Suite> <name>]' passed` (XCTest) line is one passed
 test.
 
 Prints one line per finding, `<kind><TAB><tags><TAB><file><TAB><class><TAB><detail>`, then
-`checked: <f> files  <c> classes  not run: <classes with results in neither tree, or (none)>`, then the last line
-`missing files: a  missing classes: b  shrunk classes: c`, and with --ledger `  unexplained: n` on it.
+`checked: <f> files  <c> classes  not run: <the not-run classes no S24 rule row settles, or (none)>`, then the last
+line `missing files: a  missing classes: b  shrunk classes: c  not run: d  merge only: e`, and with --ledger
+`  unexplained: n` on it.
+S24's rule rows are read from --path-rows and --ledger alike.
 
 Choices where the brief is silent (CONTROLS.md lists them):
-  - a class with no results in either tree is listed under `not run:`, never counted as passing; a class with
-    results in the control and none on the merge is shrunk (control n, merge 0)
+  - a class with results in the control and none on the merge is shrunk (control n, merge 0)
   - a ledger `line` row settles a finding when its path is the file and its `line or hunk` column is the class name
     (or `missing file` for a missing file); a `rule` row whose path prefixes the file settles it too
   - a results dir that does not exist is named on stderr and the last line ends `  dirs missing: k`
-Exit 0 only when the three counts (and unexplained, with --ledger) are 0 and no dir is missing.
+  - when --results or --control holds no result for any class, the last line ends `  no results: <flag>…`: every
+    class would read not run (cm-97.2 review, 2026-11-29)
+Exit 0 only when the five counts (and unexplained, with --ledger) are 0, no dir is missing and both sides hold
+results.
 """
 import argparse, glob, importlib.util, json, os, re, subprocess, sys
 from collections import defaultdict
@@ -52,6 +64,13 @@ def rule_applies(col4, check):
     return True if not m else check in re.findall(r"S\d+", m.group(1))
 
 
+def names_check(col4, check):
+    """A `rule` row whose `line or hunk` lists `check` after `checks:`. Unlike rule_applies, a row without the list
+    names nothing, so a broad rule row can't settle a test class that stopped running."""
+    m = re.match(r"\s*checks:\s*([S0-9 ,]+)", col4 or "")
+    return bool(m) and check in re.findall(r"S\d+", m.group(1))
+
+
 def git(*a, ok_fail=False):
     r = subprocess.run(["git", f"--git-dir={G}", *a], capture_output=True)
     if r.returncode:
@@ -59,6 +78,18 @@ def git(*a, ok_fail=False):
             return None
         sys.exit(f"git {' '.join(a[:5])}: {r.stderr.decode(errors='replace')}")
     return r.stdout.decode("utf-8", "replace")
+
+
+def ident_tail(n, field):
+    """A results node's type or function name: the last part of its identifier, else its `name`. A Swift Testing
+    `@Suite("…")` or `@Test("…")` puts its display name in `name`, so keying on `name` read 231 of cm-142's 538
+    suites as classes with no results (cm-97.2, 2026-11-29)."""
+    v = (n.get(field) or "").rstrip("/")
+    if not v:
+        return n.get("name", "?")
+    # split on the `/`s outside backticks: a Swift 6.2 raw identifier, `` `GET /v1/users`() ``, holds its own
+    parts = re.findall(r"(?:`[^`]*`|[^/`])+", v)
+    return parts[-1] if parts else v
 
 
 def load_results(dirs, missing):
@@ -79,9 +110,9 @@ def load_results(dirs, missing):
             def walk(n, suites):
                 t = n.get("nodeType")
                 if t == "Test Suite":
-                    suites = suites + [n.get("name", "?")]
+                    suites = suites + [ident_tail(n, "nodeIdentifierURL")]
                 if t == "Test Case" and suites:
-                    meth = re.sub(r"\(\)$", "", n.get("name", "?"))
+                    meth = re.sub(r"\(\)$", "", ident_tail(n, "nodeIdentifier"))
                     v = "pass" if n.get("result") in ("Passed", "Expected Failure") else (
                         "fail" if n.get("result") == "Failed" else "other")
                     for i, s in enumerate(suites):
@@ -96,8 +127,13 @@ def load_results(dirs, missing):
         for f in sorted(glob.glob(os.path.join(d, "*.log"))):
             suite = os.path.splitext(os.path.basename(f))[0]
             text = open(f, errors="replace").read()
-            for m in re.finditer(r"Test ([A-Za-z_]\w*)\([^)\n]*\) (passed|failed)", text):
-                k, v = m.group(1), "pass" if m.group(2) == "passed" else "fail"
+            # Swift Testing names a test by function, `Test foo(x:) with 6 test cases passed`, or by its display
+            # name, `Test "a display name" passed`; matching only `Test foo() passed` missed both (2026-11-29)
+            # a display name may hold `"` itself (`… one > "…" line`), so it runs to the `" passed after` that ends
+            # the line; a function name may be a backticked raw identifier (the cold review, 2026-11-29)
+            for m in re.finditer(r'Test (?:"(.+?)"|(`[^`\n]+`|[A-Za-z_]\w*)\([^\n]*?\))(?: with \d+ test cases?)? '
+                                 r"(passed|failed) after", text):
+                k, v = m.group(1) or m.group(2), "pass" if m.group(3) == "passed" else "fail"
                 if status[suite].get(k) != "fail":
                     status[suite][k] = v
             for m in re.finditer(r"Test Case '-\[[\w.]*?\.?" + re.escape(suite) + r" (\w+)\]' (passed|failed)", text):
@@ -118,12 +154,17 @@ def main():
     ap.add_argument("--path-rows", help="a ledger whose `path` rows explain a missing class (strategy moved, or a file "
                                         "deleted on purpose); unlike --ledger it adds nothing to the last line")
     a = ap.parse_args()
-    path_rows = {}
+    path_rows, s24_rules = {}, []
     if a.path_rows and os.path.exists(a.path_rows):
         for l in open(a.path_rows):
             x = l.rstrip("\n").split("\t")
             if len(x) >= 10 and x[1] == "path":
                 path_rows[x[2]] = x
+    for lp in sorted({p for p in (a.path_rows, a.ledger) if p and os.path.exists(p)}):
+        for l in open(lp):
+            x = l.rstrip("\n").split("\t")
+            if len(x) >= 4 and x[1] == "rule" and x[2] and names_check(x[3], "S24"):
+                s24_rules.append((x[2], " ".join((x[8] if len(x) > 8 else "").split())[:160]))
     decl_cache = {}
 
     def declared_elsewhere(c, q):
@@ -164,7 +205,8 @@ def main():
     missing_dirs = []
     m_pass, m_any = load_results(a.results, missing_dirs)
     c_pass, c_any = load_results(a.control, missing_dirs)
-    findings, files, classes, not_run, cache = [], set(), set(), [], {}
+    no_results = [flag for flag, got in (("--results", m_any), ("--control", c_any)) if not got]
+    findings, files, classes, not_run, merge_only, cache = [], set(), set(), [], [], {}
     for (f, c) in sorted(tags):
         t = ",".join(sorted(tags[(f, c)]))
         q = moved.get(f, f)
@@ -189,8 +231,23 @@ def main():
                 findings.append(("missing class", t, f, c, f"not declared in {q}", c))
             continue
         n_c, n_m = len(c_pass.get(c, ())), len(m_pass.get(c, ()))
-        if c not in m_any and c not in c_any:
-            not_run.append(c)
+        # a rule row may name the file at its old path or the path it moved to
+        rule = next((r for r in s24_rules if f.startswith(r[0]) or q.startswith(r[0])), None)
+        if c not in m_any and n_c == 0:
+            # no result on the merge, and no pass on the control to call it shrunk against: none there either, or
+            # only failures and skips, which shrunk can't see (the cold review, 2026-11-29)
+            if rule:
+                explained.append(("not run, explained", t, f, c, f"S24 rule row for {rule[0]}: {rule[1]}"))
+            elif c not in not_run:
+                not_run.append(c)
+                why = "no result in either tree" if c not in c_any else "no result on the merge; no pass on the control"
+                findings.append(("not run", t, f, c, why, c))
+        elif c not in c_any:
+            if rule:
+                explained.append(("merge only, explained", t, f, c, f"S24 rule row for {rule[0]}: {rule[1]}"))
+            elif c not in merge_only:
+                merge_only.append(c)
+                findings.append(("merge only", t, f, c, f"merge passed {n_m}, the control holds no result", c))
         elif n_m < n_c:
             findings.append(("shrunk class", t, f, c, f"control={n_c} merge={n_m}", c))
     rows_l, rules = defaultdict(set), []
@@ -213,19 +270,24 @@ def main():
         print(f"{kind}\t{t}\t{f}\t{c}\t{detail}")
     for kind, t, f, c, detail in explained:
         print(f"{kind}\t{t}\t{f}\t{c}\t{detail}")
-    print(f"missing classes explained: {len(explained)}  (declared elsewhere: "
-          f"{sum(1 for e in explained if 'declared elsewhere' in e[4])}, by a ledger path row: "
-          f"{sum(1 for e in explained if 'ledger path row' in e[4])})")
+    mc = [e for e in explained if e[0] == "missing class, explained"]
+    print(f"missing classes explained: {len(mc)}  (declared elsewhere: "
+          f"{sum(1 for e in mc if 'declared elsewhere' in e[4])}, by a ledger path row: "
+          f"{sum(1 for e in mc if 'ledger path row' in e[4])})  not run explained: "
+          f"{sum(1 for e in explained if e[0] == 'not run, explained')}  merge only explained: "
+          f"{sum(1 for e in explained if e[0] == 'merge only, explained')}")
     print(f"checked: {len(files)} files  {len(classes)} classes  not run: "
           + (" ".join(sorted(set(not_run))) if not_run else "(none)"))
     last = (f"missing files: {counts['missing file']}  missing classes: {counts['missing class']}"
-            f"  shrunk classes: {counts['shrunk class']}")
+            f"  shrunk classes: {counts['shrunk class']}  not run: {counts['not run']}  merge only: {counts['merge only']}")
     if a.ledger:
         last += f"  unexplained: {unexplained}"
     if missing_dirs:
         last += f"  dirs missing: {len(missing_dirs)}"
+    if no_results:
+        last += f"  no results: {' '.join(no_results)}"
     print(last)
-    bad = sum(counts.values()) + (unexplained if a.ledger else 0) + len(missing_dirs)
+    bad = sum(counts.values()) + (unexplained if a.ledger else 0) + len(missing_dirs) + len(no_results)
     sys.exit(0 if not bad else 1)
 
 

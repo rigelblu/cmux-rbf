@@ -5,7 +5,13 @@
 # line, and writes a summary that says PASS or FAIL against the line the brief expects. No test runs, no app, no jj,
 # no network, no git writes but unreferenced objects (the S3 control trees, through plant.sh's temporary index).
 #
-# Scenarios and the brief lines each step runs (16_verification.md):
+# cm-97.2 (2026-11-29, Tom: "Tool, hand marker list (Recommended)"): a sync runs it unedited. What the commits give,
+# it works out from them: the fork's pre-sync ghostty commit (S18), the catalog count (S7), PRE's pruned-text count
+# (S8), the workflow files the merge should hold (S9). What a sync decides, it reads from files: the marker list S8
+# checks, `references/fork-markers.txt`, which a sync extends with the features shipped since; and the lists its own
+# scenarios wrote for S19 to audit, named one per line in $T/s19-lists.txt.
+#
+# Scenarios keep cm-142's numbers; the brief lines each step runs are in cm-142's 16_verification.md:
 #   S3   :78-98    fork-delta real run, controls (a)-(e)
 #   S4   :99-105   caller sweep, project.pbxproj duplicate ids (the lint and `xcodebuild -list` need $W: not run)
 #   S7   :159-165  l10n-keys, and each catalog loading as JSON (read from the rev, not from $W)
@@ -15,7 +21,7 @@
 #   S12  :200-208  default chords, flag fallbacks, settings defaults
 #   S14  :236-242  upstream-delta, control (a) and the real run
 #   S18  :373-383  ghostty ancestry in $GW, the pointer $MERGED records, Bonsplit fork-delta (`zig build test`: not run)
-#   S19  :384-394  ledger audit over the brief's 23 lists
+#   S19  :384-394  ledger audit over this script's own lists, step 10's four, and the ones $T/s19-lists.txt names
 #   S24  :499-523  feature-test-roster and roster-check (its results dirs come from test runs; absent ones are named)
 #
 # Each output is $T/instruments/<rev12>/<scenario>[-<part>].txt; summary.txt holds one line per check:
@@ -23,8 +29,8 @@
 # CHECK means the brief asks a person to read the output (a list with ledger rows), not a fixed line.
 #
 # Inputs from the setup block: PRE (env, else $T/commits.env, else main), UP, the ledger, the moved map, the
-# conflict list. Lists the brief writes from scenarios this script does not run (S33-S52) are read from $T when they
-# exist; S19 names each missing one.
+# conflict list. Lists the sync's own scenarios write (cm-142's were S33-S52) are read from $T as $T/s19-lists.txt
+# names them; S19 names each missing one, and is NOT RUN without the file.
 # RI_SKIP="S3 S14" skips the real runs of fork-delta and upstream-delta, and S3's planted controls (b)-(d), which are
 # read against the real run; control (a), (e) and S14's control (a) still run. With PRE standing in
 # for the merge, diff($UP -> $PRE) lists every line upstream changed: fork-delta ran over 10 minutes and wrote 278 MB
@@ -58,8 +64,18 @@ if [ -z "${PRE:-}" ]; then
   [ -n "${PRE:-}" ] || PRE="$(git --git-dir=$G rev-parse main)"
 fi
 PRE="$(git --git-dir=$G rev-parse -q --verify "${PRE}^{commit}")" || { echo "bad PRE" >&2; exit 2; }
-[ -s $MOVED ] && [ -s $T/moved-map.sed ] || { echo 'moved map not built'; exit 1; }
+# Step 1 of the skill builds both; an empty map means no fork-edited file moved (cm-97.2 review, 2026-11-29)
+[ -f $MOVED ] && [ -f $T/moved-map.sed ] || { echo 'moved map not built: see the skill, step 1'; exit 1; }
 GUP="$(git --git-dir=$G ls-tree $UP ghostty | awk '{print $3}')"
+GF="$(git --git-dir=$G ls-tree $PRE ghostty | awk '{print $3}')"   # the fork's ghostty before the sync (cm-142: 1cb1aaa67)
+[ -n "$GF" ] || { echo "PRE records no ghostty commit" >&2; exit 2; }
+# S7: the catalogs l10n-explained.py compares, PRE's (Localizable.xcstrings and web/messages/*.json; cm-142: 21)
+NCAT=$(( $(git --git-dir=$G ls-tree --name-only $PRE web/messages/ | grep -c '\.json$') + 1 ))
+# S9: the workflow files the merge should hold, upstream's minus the fork's deletions since BASE, plus its additions
+wfl() { git --git-dir=$G ls-tree --name-only "$1" .github/workflows/ | grep -E '\.ya?ml$' | sort; }
+NWF=$( { comm -23 <(wfl $UP) <(comm -23 <(wfl $B) <(wfl $PRE)); comm -13 <(wfl $B) <(wfl $PRE); } | sort -u | wc -l | tr -d ' ')
+MARKERS="$TL/../references/fork-markers.txt"      # S8's marker list: one ERE alternative per line, `#` comments
+[ -s "$MARKERS" ] || { echo "no marker list at $MARKERS" >&2; exit 2; }
 BS0="$(git --git-dir=$G ls-tree $B vendor/bonsplit | awk '{print $3}')"
 BSUP="$(git --git-dir=$G ls-tree $UP vendor/bonsplit | awk '{print $3}')"
 X="$(git -C "${GW:-/nonexistent}" rev-parse -q --verify "refs/heads/$GBR" 2>/dev/null || true)"
@@ -72,7 +88,8 @@ S=$O/summary.txt
   echo "# run-instruments.sh on $(date '+%Y-%m-%d %H:%M:%S %Z')"
   echo "# MERGED=$M"
   echo "# PRE=$PRE  UP=$UP  BASE=$B"
-  echo "# GUP=$GUP  X=${X:-<none>}  BS0=$BS0  BSUP=$BSUP"
+  echo "# GUP=$GUP  GF=$GF  X=${X:-<none>}  BS0=$BS0  BSUP=$BSUP"
+  echo "# derived: catalogs $NCAT  workflow files $NWF  markers from $MARKERS"
   echo "# S24 results: ${RI_RESULTS:-$T/tests/merge}  packages: ${RI_PKG:-$T/packages/merge}"
 } > "$S"
 echo "instruments: MERGED=${M:0:12} PRE=${PRE:0:12} -> $O"
@@ -285,17 +302,23 @@ python3 $TL/l10n-keys.py $G $PRE $M > $O/S7-l10n.txt 2>&1
 # read against the triage split (2026-11-23): a pair upstream deleted (key or locale gone at the pin) is explained
 python3 $TL/l10n-explained.py $G $B $PRE $UP $M > $O/S7-l10n-explained.txt 2>&1
 got="$(lastline $O/S7-l10n.txt) | $(lastline $O/S7-l10n-explained.txt)"
-case "$(lastline $O/S7-l10n-explained.txt)" in "catalogs: 21  lost: "*"  unexplained: 0") st=PASS ;; *) st=FAIL ;; esac
-verdict S7-l10n "$got" "catalogs: 21  lost: 0, or every lost pair upstream deleted (unexplained: 0)" "$st"
+case "$(lastline $O/S7-l10n-explained.txt)" in "catalogs: $NCAT  lost: "*"  unexplained: 0") st=PASS ;; *) st=FAIL ;; esac
+verdict S7-l10n "$got" "catalogs: $NCAT  lost: 0, or every lost pair upstream deleted (unexplained: 0)" "$st"
 { for f in Resources/Localizable.xcstrings $(git --git-dir=$G ls-tree --name-only $M web/messages/ | grep '\.json$'); do
     if git --git-dir=$G show "${M}:$f" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then echo "ok $f"; else echo "FAIL $f"; fi
   done; } > $O/S7-json-load.txt
-verdict S7-json-load "loaded: $(grep -c '^ok ' $O/S7-json-load.txt)  failed: $(grep -c '^FAIL ' $O/S7-json-load.txt)" "loaded: 21  failed: 0"
+nl="$(grep -c '^ok ' $O/S7-json-load.txt)"; nf="$(grep -c '^FAIL ' $O/S7-json-load.txt)"
+if [ "$nl" -ge "$NCAT" ] && [ "$nf" = 0 ]; then st=PASS; else st=FAIL; fi
+verdict S7-json-load "loaded: $nl  failed: $nf" "loaded: $NCAT or more  failed: 0" "$st"
 
 # ---------------------------------------------------------------- S8 pruned text and marker set
-git --git-dir=$G grep -c "cmux-rbf: pruned upstream text" $M -- CLAUDE.md skills/ docs/ .claude/commands/ | awk -F: '{s+=$NF; n++} END{print s" markers in "n" files"}' > $O/S8-pruned.txt
+pruned() { git --git-dir=$G grep -c "cmux-rbf: pruned upstream text" "$1" -- CLAUDE.md skills/ docs/ .claude/commands/ | awk -F: '{s+=$NF; n++} END{print s+0" markers in "n+0" files"}'; }
+pruned $M > $O/S8-pruned.txt
+PRUNED_PRE="$(pruned $PRE)"   # cm-142: 24 markers in 12 files
 awk -F'\t' '$1 == "fork removals undone" && $2 ~ /^(CLAUDE\.md|skills\/|docs\/|\.claude\/commands\/)/' $O/S3.txt > $O/S8-removals-undone.txt
-pat='cmux-rbf: pruned upstream text|#cm-106|#cm-128\.3|changed on purpose \(#cm-128\.4\)|cm-128\.6|cm-128\.16|#cm-137\.2|#cm-124\.2|cm-128\.19|cm-143|cm-128\.13|#cm-124\.5|#cm-124\.6|cm-136\.9|cm-126\.15|Send to Back of Unread Queue|newest notification back'
+pat="$(grep -vE '^(# |#$|[[:space:]]*$)' "$MARKERS" | paste -sd'|' -)"
+# an empty alternative (a blank-looking line) or an empty list would match every line of the tree
+case "|$pat|" in *"||"*) echo "S8: an empty marker in $MARKERS" >&2; exit 2 ;; esac
 git --git-dir=$G grep -E -e "$pat" $PRE -- . | cut -d: -f2- | sed -E 's/[[:space:]]+/ /g' | sed -f $T/moved-map.sed | sort -u > $O/S8-markers-pre.txt
 git --git-dir=$G grep -E -e "$pat" $M -- . | cut -d: -f2- | sed -E 's/[[:space:]]+/ /g' | sort -u > $O/S8-markers-merged.txt
 comm -23 $O/S8-markers-pre.txt $O/S8-markers-merged.txt > $O/S8-markers-lost.txt
@@ -304,7 +327,7 @@ comm -23 $O/S8-markers-pre.txt $O/S8-markers-merged.txt > $O/S8-markers-lost.txt
 # expected marker count is PRE's unless an S8 rule row writes its new count
 python3 $TL/s8-explained.py $LEDGER $PRE $M $O/S8-markers-lost.txt $O/S8-removals-undone.txt --moved $MOVED > $O/S8-explained.txt 2>&1
 pr="$(grep '^pruned: ' $O/S8-explained.txt)"; case "$pr" in *"  off: 0") st=PASS ;; *) st=FAIL ;; esac
-verdict S8-pruned "$(lastline $O/S8-pruned.txt) | $pr" "24 markers in 12 files, or each changed file's count written in an S8 rule row (off: 0)" "$st"
+verdict S8-pruned "$(lastline $O/S8-pruned.txt) | $pr" "PRE's $PRUNED_PRE, or each changed file's count written in an S8 rule row (off: 0)" "$st"
 ul="$(grep '^lost: ' $O/S8-explained.txt)"; case "$ul" in *"  unexplained: 0") st=PASS ;; *) st=FAIL ;; esac
 verdict S8-markers-lost "$(wc -l < $O/S8-markers-lost.txt | tr -d ' ') of $(wc -l < $O/S8-markers-pre.txt | tr -d ' ') pairs lost | $ul" "0 pairs lost, or a ledger row for each (unexplained: 0)" "$st"
 uu="$(grep '^undone: ' $O/S8-explained.txt)"; case "$uu" in *"  unexplained: 0") st=PASS ;; *) st=FAIL ;; esac
@@ -312,11 +335,14 @@ verdict S8-removals-undone "$(wc -l < $O/S8-removals-undone.txt | tr -d ' ') lin
 
 # ---------------------------------------------------------------- S9 workflows
 python3 $TL/workflow-triggers.py $UP > $O/S9-control-up.txt 2>&1
-verdict S9-control-up "$(head -1 $O/S9-control-up.txt)" "rev $UP: workflow files: 226  with an automatic trigger: 140  with a schedule: 60"
+# the control: the tool sees upstream's own triggers (cm-142: 226 files, 140 automatic, 60 scheduled)
+a="$(head -1 $O/S9-control-up.txt | sed -n 's/.*automatic trigger: \([0-9]*\).*/\1/p')"
+if [ -n "$a" ] && [ "$a" -gt 0 ]; then st=PASS; else st=FAIL; fi
+verdict S9-control-up "$(head -1 $O/S9-control-up.txt)" "rev $UP: with an automatic trigger: more than 0" "$st"
 python3 $TL/workflow-triggers.py $M > $O/S9-triggers.txt 2>&1
 n="$(head -1 $O/S9-triggers.txt | sed -n 's/.*workflow files: \([0-9]*\).*/\1/p')"; a="$(head -1 $O/S9-triggers.txt | sed -n 's/.*automatic trigger: \([0-9]*\).*/\1/p')"
-if [ -n "$n" ] && [ "$n" -ge 226 ] && [ "$n" -le 230 ] && [ "$a" = 0 ]; then st=PASS; else st=FAIL; fi
-verdict S9-triggers "$(head -1 $O/S9-triggers.txt)" "workflow files: 226..230  with an automatic trigger: 0" "$st"
+if [ "$n" = "$NWF" ] && [ "$a" = 0 ]; then st=PASS; else st=FAIL; fi
+verdict S9-triggers "$(head -1 $O/S9-triggers.txt)" "workflow files: $NWF  with an automatic trigger: 0" "$st"
 AUD=""
 if git --git-dir=$G cat-file -e "${M}:rbf/scripts/audit-workflows.py" 2>/dev/null; then
   AD="$(mktemp -d "${TMPDIR:-/tmp}/run-instruments.XXXXXX")"
@@ -329,8 +355,8 @@ if [ -n "$AUD" ]; then
   RBF_GIT_DIR=$G python3 "$AUD" $M >> $O/S9-audit.txt 2>&1; echo "exit=$?" >> $O/S9-audit.txt
   line="$(sed -n 2p $O/S9-audit.txt)"
   n="$(echo "$line" | sed -n 's/.*workflow files: \([0-9]*\).*/\1/p')"; a="$(echo "$line" | sed -n 's/.*automatic trigger: \([0-9]*\).*/\1/p')"
-  if [ -n "$n" ] && [ "$n" -ge 226 ] && [ "$n" -le 230 ] && [ "$a" = 0 ]; then st=PASS; else st=FAIL; fi
-  verdict S9-audit "$line" "workflow files: 226..230  with an automatic trigger: 0" "$st"
+  if [ "$n" = "$NWF" ] && [ "$a" = 0 ]; then st=PASS; else st=FAIL; fi
+  verdict S9-audit "$line" "workflow files: $NWF  with an automatic trigger: 0" "$st"
   [ -n "${AD:-}" ] && command rm -rf "${AD:?}"
 else verdict S9-audit "no audit-workflows.py on the rev or in \$K" "-" "NOT RUN"; fi
 verdict S9-actions-off "needs gh api (network)" "false" "NOT RUN"
@@ -378,47 +404,50 @@ verdict S14-fixes "$(grep -c '^fix .* taken$' $O/S14.txt) taken  $(grep -c '^fix
 
 # ---------------------------------------------------------------- S18 ghostty and Bonsplit
 if [ -n "$X" ]; then
-  { for c in "$GUP" 1cb1aaa67; do git -C $GW merge-base --is-ancestor $c "$X"; echo "$c in X: $?"; done; } > $O/S18-ghostty.txt 2>&1
+  { for c in "$GUP" "$GF"; do git -C $GW merge-base --is-ancestor $c "$X"; echo "$c in X: $?"; done; } > $O/S18-ghostty.txt 2>&1
   verdict S18-ghostty "$(awk '{print $NF}' $O/S18-ghostty.txt | tr '\n' ' ')" "0 0 "
 else verdict S18-ghostty "no refs/heads/$GBR in \$GW" "0 0" "NOT RUN"; fi
 P="$(git --git-dir=$G ls-tree $M ghostty | awk '{print $3}')"
-{ echo "pointer on MERGED: $P"; for c in "$GUP" 1cb1aaa67; do git -C $GW merge-base --is-ancestor $c "$P"; echo "$c in pointer: $?"; done; } > $O/S18-pointer.txt 2>&1
-# Scenario 18 (16_verification.md:375-379): "Before the pointer moves, $MERGED records 1cb1aaa67 by design. The pointer
-# check is a precondition of opening the PR to `main`: the PR is not opened until it prints `0` twice." So while the
-# merge still records 1cb1aaa67 the check is PENDING (before the PR to main), not FAIL
+if [ -z "$GW" ]; then verdict S18-pointer "no SYNC_GHOSTTY_WT (pointer on MERGED: $P)" "0 0" "NOT RUN"; else
+{ echo "pointer on MERGED: $P"; for c in "$GUP" "$GF"; do git -C $GW merge-base --is-ancestor $c "$P"; echo "$c in pointer: $?"; done; } > $O/S18-pointer.txt 2>&1
+# Scenario 18 (cm-142's 16_verification.md:375-379): "Before the pointer moves, $MERGED records 1cb1aaa67 [here $GF,
+# the fork's pre-sync ghostty] by design. The pointer check is a precondition of opening the PR to `main`: the PR is
+# not opened until it prints `0` twice." So while the merge still records $GF the check is PENDING, not FAIL
 gotp="$(grep 'in pointer' $O/S18-pointer.txt | awk '{print $NF}' | tr '\n' ' ')"
-case "$P" in 1cb1aaa67*) verdict S18-pointer "$gotp(pointer $P: not moved yet)" "0 0 before the PR to main" "PENDING" ;;
-  *) verdict S18-pointer "$gotp" "0 0 " ;; esac
+# PENDING only while the pointer still has to move: when $GF already holds upstream's ghostty (both checks 0), it is
+# the right pointer, whether or not the fork added commits of its own (the cold review's re-check, 2026-11-29)
+case "$P" in "$GF") if [ "$gotp" != "0 0 " ]; then verdict S18-pointer "$gotp(pointer $P: not moved yet)" "0 0 before the PR to main" "PENDING"
+                    else verdict S18-pointer "$gotp" "0 0 "; fi ;;
+  *) verdict S18-pointer "$gotp" "0 0 " ;; esac; fi
 verdict S18-zig "zig build test runs in \$GW" "no failed test" "NOT RUN"
 python3 $TL/fork-delta.py --base "${BS0}:" --pre "${PRE}:Packages/macOS/Bonsplit" --tag "${BSUP}:" --merged "${M}:Packages/macOS/Bonsplit" --scope bonsplit --ledger $LEDGER > $O/S18-bonsplit.txt 2>&1
 verdict S18-bonsplit "$(lastline $O/S18-bonsplit.txt)" "unexplained: 0"
 
 # ---------------------------------------------------------------- S19 ledger
-L=""
-for f in s3-fork-delta s14-upstream-delta s18-bonsplit s8-markers-lost s33-incoming s38-incoming-fontscale s43-doubled \
-         s43-ghostty-doubled s44-readded s44-ghostty-readded s33-guard-list s35-old-pins s36-incoming s46-print-braces \
-         s48-remove-from-superview s49-tabcontextmenusnapshot s49-reread s49-lower s50-incoming s50-lower s52-ownedkind \
-         s52-lower; do
-  case $f in
-    s3-fork-delta) L="$L $O/S3.txt" ;;
-    s14-upstream-delta) L="$L $O/S14.txt" ;;
-    s18-bonsplit) L="$L $O/S18-bonsplit.txt" ;;
-    s8-markers-lost) L="$L $O/S8-markers-lost.txt" ;;
-    *) L="$L $T/$f.txt" ;;
-  esac
-done
-python3 $TL/ledger-audit.py $LEDGER --paths $T/conflicts-real.txt --listed $L --pre $PRE --moved $MOVED > $O/S19.txt 2>&1
-n="$(wc -l < $T/conflicts-real.txt | tr -d ' ')"
-got="$(lastline $O/S19.txt)"; m="$(echo "$got" | sed -n 's/.*line rows: [0-9]* of \([0-9]*\).*/\1/p')"; r="$(echo "$got" | sed -n 's/.*rule rows: \([0-9]*\).*/\1/p')"
-verdict S19 "$got" "path rows: $n of $n  line rows: $m of $m  rule rows: $r  open: 0  unchecked: 0  self-checked: 0"
-verdict S19-both-changed "$(grep '^both-changed-behaviour rows' $O/S19.txt)" "each row read by a person" CHECK
+# This script's own lists, the four step 10 writes, then the lists this sync's own scenarios wrote, one name per line
+# in $T/s19-lists.txt (`<name>` reads $T/<name>.txt; cm-142's were s33-incoming … s52-lower)
+if [ -f $T/s19-lists.txt ]; then
+  L="$O/S3.txt $O/S14.txt $O/S18-bonsplit.txt $O/S8-markers-lost.txt"
+  for f in s43-doubled s43-ghostty-doubled s44-readded s44-ghostty-readded $(grep -vE '^(#|[[:space:]]*$)' $T/s19-lists.txt); do
+    f="${f##*/}"; L="$L $T/${f%.txt}.txt"   # a name, `s33-incoming`; a `.txt` or a folder in front is dropped
+  done
+  python3 $TL/ledger-audit.py $LEDGER --paths $T/conflicts-real.txt --listed $L --pre $PRE --moved $MOVED > $O/S19.txt 2>&1
+  n="$(wc -l < $T/conflicts-real.txt | tr -d ' ')"
+  got="$(lastline $O/S19.txt)"; m="$(echo "$got" | sed -n 's/.*line rows: [0-9]* of \([0-9]*\).*/\1/p')"; r="$(echo "$got" | sed -n 's/.*rule rows: \([0-9]*\).*/\1/p')"
+  verdict S19 "$got" "path rows: $n of $n  line rows: $m of $m  rule rows: $r  open: 0  unchecked: 0  self-checked: 0"
+  verdict S19-both-changed "$(grep '^both-changed-behaviour rows' $O/S19.txt)" "each row read by a person" CHECK
+else
+  verdict S19 "no \$T/s19-lists.txt: the sync's own lists are unnamed" "the file, one list name per line (empty if none)" "NOT RUN"
+fi
 
 # ---------------------------------------------------------------- S24 roster
 python3 $TL/feature-test-roster.py --base $B --fork $PRE > $O/S24-roster.tsv 2>$O/S24-roster.err
 RES="${RI_RESULTS:-$T/tests/merge}"; PKG="${RI_PKG:-$T/packages/merge}"
-python3 $TL/roster-check.py $O/S24-roster.tsv --merged $M --moved $MOVED --path-rows $LEDGER --pre $PRE --results $RES $PKG/suites $PKG/moved \
+# $PKG/suites is run-package-suites.sh's; $PKG/moved held cm-142's runs of the suites upstream moved, read when it exists
+PKGD="$PKG/suites"; [ -d "$PKG/moved" ] && PKGD="$PKGD $PKG/moved"
+python3 $TL/roster-check.py $O/S24-roster.tsv --merged $M --moved $MOVED --path-rows $LEDGER --pre $PRE --results $RES $PKGD \
   --control $T/tests/control $T/packages/control/suites > $O/S24.txt 2>$O/S24.err
-verdict S24 "$(lastline $O/S24.txt)" "missing files: 0  missing classes: 0  shrunk classes: 0"
+verdict S24 "$(lastline $O/S24.txt)" "missing files: 0  missing classes: 0  shrunk classes: 0  not run: 0  merge only: 0"
 
 pass=$(grep -c "	PASS	" "$S"); fail=$(grep -c "	FAIL	" "$S"); chk=$(grep -c "	CHECK	" "$S"); nr=$(grep -c "	NOT RUN	" "$S"); pend=$(grep -c "	PENDING	" "$S")
 echo "checks: $((pass + fail + chk + nr + pend))  PASS: $pass  FAIL: $fail  CHECK: $chk  PENDING: $pend  NOT RUN: $nr" >> "$S"

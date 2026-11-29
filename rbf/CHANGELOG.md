@@ -192,7 +192,7 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 - Rolling back to an older build keeps every workspace and loses the nesting: groups with a workspace come back at the top level, and a group with no workspace of its own is dropped unless it is pinned. The older build's first save removes the nesting from the saved file. Copy `~/Library/Application Support/cmux/session-<bundle-id>.json` first to keep a file this version can read again
 
 ## 🟠⋯ Changed for Developers
-- `make test-packages` runs `swift test` for `CmuxWorkspaces` and `CmuxControlSocket`; `make test` runs neither. `rbf/AGENTS.md`, "Nested workspace groups", lists what nothing runs for you after an upstream sync
+- `make test-packages` runs `swift test` for `CmuxWorkspaces` and `CmuxControlSocket`; `make test` runs neither. `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`, "Nested workspace groups", lists what nothing runs for you after an upstream sync
 - One upstream test is changed on purpose: `createUnpinnedGroupFromPinnedGroupChildIsMadeInsideThatPinnedGroup` in `cmuxTests/WorkspaceGroupTests.swift`
 
 ## 🟠⋯ Not verified in this release

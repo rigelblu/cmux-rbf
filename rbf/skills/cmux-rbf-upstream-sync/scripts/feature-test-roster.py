@@ -2,7 +2,7 @@
 """feature-test-roster.py --base B --fork P
 
 Scenario 24 of cm-142's brief: every fork feature's tests still exist and still run. Run as (16_verification.md:520)
-  python3 $SYNC_TOOLS/feature-test-roster.py --base b685a275c2e4 --fork $PRE > $T/feature-test-roster.tsv
+  python3 $SYNC_TOOLS/feature-test-roster.py --base $BASE --fork $PRE > $T/feature-test-roster.tsv
 "builds the roster: for each `#cm-N` tag, the test files its commits changed under `cmuxTests/` and
 `Packages/*/*/Tests/` (`git log --format= --name-only --grep '(#cm-N' b685a275c2e4..$PRE`), with the test classes each
 file declares." And 16_verification.md:503: "The roster takes the first two folders; the `tests/` files run in
@@ -42,21 +42,142 @@ def git(*a, ok_fail=False):
     return r.stdout.decode("utf-8", "replace")
 
 
-def strip_comments(text):
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return re.sub(r"//[^\n]*", "", text)
+_QUOTE = re.compile(r'(#*)("""|")')
+
+
+def _skip_block_comment(text, i):
+    """Index just past the `/* … */` starting at i, nested ones included."""
+    depth, i, n = 1, i + 2, len(text)
+    while i < n and depth:
+        if text.startswith("/*", i):
+            depth, i = depth + 1, i + 2
+        elif text.startswith("*/", i):
+            depth, i = depth - 1, i + 2
+        else:
+            i += 1
+    return i
+
+
+def _skip_string(text, i, hashes, quote):
+    """Index just past a string literal whose body starts at i. `\\(…)` (or `\\#(…)` in a raw string) is code, read
+    to its own `)`, so a quote or brace inside it neither ends the literal nor counts; `\\"` (or `\\#"`) is escaped."""
+    close, esc, n = quote + hashes, "\\" + hashes, len(text)
+    while i < n:
+        if text.startswith(esc + "(", i):
+            i = _skip_code(text, i + len(esc) + 1)
+        elif text.startswith(esc, i):
+            i += len(esc) + 1
+        elif text.startswith(close, i):
+            return i + len(close)
+        elif quote == '"' and text[i] == "\n":
+            return i
+        else:
+            i += 1
+    return n
+
+
+def _skip_code(text, i):
+    """Index just past the `)` that closes the code starting at i, skipping its strings, comments and parens."""
+    depth, n = 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith("/*", i):
+            i = _skip_block_comment(text, i)
+            continue
+        m = _QUOTE.match(text, i) if text[i] in '#"' else None
+        if m:
+            i = _skip_string(text, m.end(), m.group(1), m.group(2))
+            continue
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            if depth == 0:
+                return i + 1
+            depth -= 1
+        i += 1
+    return n
+
+
+def blank_comments_and_strings(text):
+    """The Swift text with comments removed (nested `/* */` too) and each string literal emptied to `""`, so a brace
+    inside either can't move the brace count: the literal `"{ /* never closed"` ran a helper type's body to the end
+    of its file, over the file's `@Test`s (2026-11-29). Interpolation, raw strings (`#"…"#`) and `\"` are read as
+    Swift reads them (the cold review, 2026-11-29)."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith("/*", i):
+            i = _skip_block_comment(text, i)
+            continue
+        m = _QUOTE.match(text, i) if text[i] in '#"' else None
+        if m:
+            out.append('""')
+            i = _skip_string(text, m.end(), m.group(1), m.group(2))
+            continue
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+_MODIFIERS = {"public", "internal", "private", "fileprivate", "package", "open", "final", "nonisolated", "indirect"}
+
+
+def attributes_before(t, k):
+    """The attribute names (`Suite`, `MainActor`) written right before index k, read backwards past modifiers and
+    each attribute's arguments, however deeply they nest: `@Suite(.enabled(if: isReady())) @MainActor final`."""
+    names = []
+    while True:
+        j = k
+        while j > 0 and t[j - 1].isspace():
+            j -= 1
+        if j > 0 and t[j - 1] == ")":
+            depth, j = 0, j - 1
+            while j >= 0:
+                if t[j] == ")":
+                    depth += 1
+                elif t[j] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j -= 1
+            if j < 0:
+                return names
+            while j > 0 and t[j - 1].isspace():   # `@Suite ("Foo")`
+                j -= 1
+        # `@Suite` or module-qualified `@Testing.Suite`; a bare word must be a modifier
+        m = re.search(r"(@(?:[A-Za-z_]\w*\.)*)?([A-Za-z_]\w*)$", t[:j])
+        if not m or (not m.group(1) and m.group(2) not in _MODIFIERS):
+            return names
+        if m.group(1):
+            names.append(m.group(2))
+        k = m.start()
 
 
 def classes_in(text):
     """Test classes a Swift file declares."""
-    t = strip_comments(text)
+    t = blank_comments_and_strings(text)
+    # `import struct CmuxSettings.AppCatalogSection` reads as a declaration whose body is the next type's, with
+    # attributes (`@_spi(X)`, `@testable`) and an access level in front too (2026-11-29)
+    t = re.sub(r"(?m)^[ \t]*(?:@\w+(?:\([^)\n]*\))?[ \t]+)*(?:(?:public|internal|private|fileprivate|package)[ \t]+)?"
+               r"import\b[^\n]*", "", t)
     out = []
     for m in re.finditer(r"\bclass\s+([A-Za-z_]\w*)[^{]*?:[^{]*\bXCTestCase\b", t):
-        out.append(m.group(1))
-    decl = re.compile(r"(@Suite[^\n]*\n\s*)?(?:(?:public|internal|private|fileprivate|final|@MainActor)\s+)*"
-                      r"\b(struct|class|enum|actor|extension)\s+([A-Za-z_][\w.]*)[^{]*\{")
+        if m.group(1) not in ("func", "var", "let", "subscript", "init"):   # `class func f(x: XCTestCase)`
+            out.append(m.group(1))
+    # `@Suite` is read backwards from the declaration (attributes_before), never matched forwards: a forward regex
+    # ate a one-line `@Suite(.serialized) struct X {` and gave the attribute to the next type inside X, and missed
+    # `@Suite(.enabled(if: f()))`, `@Suite @available(…)` and `package`/`nonisolated` (2026-11-29)
+    decl = re.compile(r"\b(struct|class|enum|actor|extension)\s+([A-Za-z_][\w.]*)[^{]*\{")
     for m in decl.finditer(t):
-        name = m.group(3).split(".")[-1]
+        if m.group(2) in ("func", "var", "let", "subscript", "init"):   # `class func`, `class var`
+            continue
+        name = m.group(2).split(".")[-1]
         start = m.end()
         depth, k = 1, start
         while k < len(t) and depth:
@@ -66,7 +187,7 @@ def classes_in(text):
                 depth -= 1
             k += 1
         body = t[start:k]
-        if m.group(1) or re.search(r"@Test\b", body):
+        if "Suite" in attributes_before(t, m.start()) or re.search(r"@Test\b", body):
             out.append(name)
     return sorted(set(out))
 
