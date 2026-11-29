@@ -17,7 +17,7 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 - Only the drag above is proven to have caused the blank pane. The first report, `chat.md` in a group chat, may have come another way; that is being watched in everyday use of this build (#cm-146.1)
 - A second `cmux markdown open` into a workspace that already shows a Markdown pane, or into a three-pane workspace, fails with `Failed to create markdown panel`. Found while reproducing this bug; not fixed here, tracked as #cm-147
 
-# 🔵⋯ v0.35.0 (2026-11-29) — #cm-142.1, #cm-142.2, #cm-142.3, #cm-145, #cm-126.15, #cm-73.32, #cm-141.1
+# 🔵⋯ v0.35.0 (2026-11-29) — #cm-142.1, #cm-142.2, #cm-142.3, #cm-145, #cm-126.15, #cm-73.32, #cm-141.1, #cm-97.2
 
 *Run upstream cmux's `main` as of 2026-11-22, two months of upstream fixes past v0.64.25, with every fork feature kept; and go back to the app you had before an install with one command. And see cmux follow every Mac switch between Light and Dark, however it was launched.*
 
@@ -71,6 +71,7 @@ The fork's version moves from v0.34.2 to v0.35.0 in this release. `#cm-142`'s sy
 - 2026-11-23 - feat | go back to the app and state I had before an install, with one command (#cm-142.2). `RBF_KEEP_PREVIOUS=1 make install-dogfood` keeps the app it replaces and everything it owned under its bundle id but its caches, and `bash rbf/scripts/restore-rbf-install.sh "<kept folder>"`, run from Terminal with the app quit, puts them back
 
 ## 🟠⋯ Changed for Developers
+- 2026-11-29 - feat | take the next upstream release without rewriting what's already pushed or rebuilding the method by hand (#cm-97.2). The sync is now a skill an agent follows, `rbf/skills/cmux-rbf-upstream-sync/`: its steps in `SKILL.md`, its 33 tools in `scripts/`, and what a sync must keep in `references/what-to-keep.md`, where `rbf/SYNC-NOTES.md` moved. It takes upstream as one merge commit onto `main`, so no pushed commit is rewritten; `rbf/scripts/upstream-sync.sh`, which rebased the fork with `--ignore-immutable`, is retired. Its checks run unedited on the next sync, derive what the commits give, and fail S24 when a fork feature's test class stops running. Recorded here on 2026-11-29: both commits are in this release, and the entry missed them at the cut
 - 2026-11-23 - chore | keep upstream's workflows from starting in my fork, and check it with one command (#cm-142.3). `python3 rbf/scripts/disarm-workflows.py .github/workflows` leaves only manual triggers, and `python3 rbf/scripts/audit-workflows.py .github/workflows` counts what is left: on the merge, 226 workflow files, 0 with an automatic trigger, 0 with a schedule
 - `make test` runs `cmux-unit`, then `cmux-cli-tests`, the second scheme upstream added for its CLI tests; `make test-packages` runs every package in `rbf/scripts/lib/rbf-package-tests.sh`'s list, now with the packages upstream moved 35 app test files into, the ones the sync notes said to run by hand, and `CMUXAgentLaunch`; a package with a known red runs with that test skipped, by name, never left out (#cm-142.1)
 - `make build` and `make run` set `CMUX_DEV_BACKEND_MODE=local` and use upstream's published cmux-tui client for the upstream commit last merged, since upstream's `reload.sh` needs both and this fork has neither on its own (#cm-142.1). `rbf/AGENTS.md`, Landmines 6 and 7
