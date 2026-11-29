@@ -1047,6 +1047,73 @@ struct SidebarWorkspaceTableTests {
         let offsetAfter = table.rect(ofRow: nextAnchorIndex).minY - table.visibleRect.minY
         #expect(abs(offsetAfter - offsetBefore) < 0.5)
     }
+    /// cm-128.21 fix pass M (Scenario 246): two put-back idle panes on one row, both with an orange cache mark. Reading one, then
+    /// both, then Mark as Unread never moves the row's mark (Tom, 2026-11-30: "a stale cache is a stale cache"); the table's
+    /// summary-only refresh still rebuilds the row's news.
+    @Test
+    @MainActor
+    func readingThePanesOfARowLeavesItsCacheMarkWhateverTheUnreadState() async throws {
+        let workspace = Workspace()
+        let first = UUID(), second = UUID()
+        func candidate(_ panel: UUID) -> SidebarAgentCacheCandidate {
+            SidebarAgentCacheCandidate(panelId: panel, agentKey: "claude_code", state: .orange,
+                                       expiresAt: Date(timeIntervalSince1970: 1_780_000_000), lifetime: 3600)
+        }
+        var snapshot = SidebarAppKitRowCellTests.makeModel().snapshot
+        snapshot.agentLists.cacheCandidates = [candidate(first), candidate(second)]
+        let putBack = SidebarWorkspaceUnreadSummary(unreadCount: 0, latestNotificationText: nil, markedUnread: true)
+        func unreadKeys(_ panels: [UUID]) -> Set<SidebarSurfaceUnreadKey> {
+            Set(panels.map { SidebarSurfaceUnreadKey(workspaceId: workspace.id, surfaceId: $0) })
+        }
+        let unread = SidebarUnreadModel()
+        unread.apply(totalUnreadCount: 2, summaries: [workspace.id: putBack], unreadSurfaceKeys: unreadKeys([first, second]),
+                     focusedReadIndicatorByWorkspaceId: [:], manualUnreadWorkspaceIds: [])
+        var baseModel = SidebarAppKitRowCellTests.makeModel(workspaceId: workspace.id, snapshot: snapshot)
+        baseModel = baseModel.rebuiltForUnread(unread.snapshot, showsNotificationMessage: false)
+        #expect(baseModel.cacheMarkState == .orange)
+        let environment = SidebarWorkspaceTableEnvironmentSnapshot(
+            colorScheme: .dark, globalFontMagnificationPercent: 100, lazyContractProbe: SidebarLazyContractProbe())
+        let row = SidebarWorkspaceTableRowConfiguration(
+            workspaceRowModel: baseModel,
+            actions: SidebarWorkspaceRowSuspensionTests.makeActions(model: baseModel, workspace: workspace),
+            groupId: nil, isPinned: false, environment: environment, workspace: workspace,
+            rebuild: { baseModel },
+            unreadRebuild: { [baseModel] in baseModel.rebuiltForUnread($0, showsNotificationMessage: false) })
+        let controller = SidebarWorkspaceTableController()
+        let container = controller.makeContainerView()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 240), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = container
+        defer { window.close() }
+        controller.setUnreadSource(unread)
+        controller.apply(rows: [row], actions: makeTableActions(), workspaceIds: [workspace.id],
+                         selectedWorkspaceId: nil, selectedScrollTargetWorkspaceId: nil)
+        await flushStagedTableMutations()
+        container.layoutSubtreeIfNeeded()
+        let cell = try #require(container.tableView.view(atColumn: 0, row: 0, makeIfNecessary: true)
+            as? SidebarWorkspaceRowTableCellView)
+        #expect(cell.currentModelForMeasurement?.cacheMarkState == .orange)
+
+        // Reading `first`: the same summary, one surface fewer.
+        unread.apply(totalUnreadCount: 1, summaries: [workspace.id: putBack], unreadSurfaceKeys: unreadKeys([second]),
+                     focusedReadIndicatorByWorkspaceId: [:], manualUnreadWorkspaceIds: [])
+        await flushStagedTableMutations()
+        #expect(cell.currentModelForMeasurement?.cacheMarkState == .orange, "reading one pane moved the row's mark")
+
+        // Reading both: the summary changes, so the row is rebuilt for its news, and the mark stays.
+        unread.apply(totalUnreadCount: 0, summaries: [:], unreadSurfaceKeys: [],
+                     focusedReadIndicatorByWorkspaceId: [:], manualUnreadWorkspaceIds: [])
+        await flushUntil { cell.currentModelForMeasurement?.markedUnread == false }
+        #expect(cell.currentModelForMeasurement?.markedUnread == false, "control: the read summary reached the row")
+        #expect(cell.currentModelForMeasurement?.cacheMarkState == .orange, "reading every pane took the row's mark off")
+
+        // Mark as Unread: the summary is back, and the mark is what it was.
+        unread.apply(totalUnreadCount: 2, summaries: [workspace.id: putBack], unreadSurfaceKeys: unreadKeys([first, second]),
+                     focusedReadIndicatorByWorkspaceId: [:], manualUnreadWorkspaceIds: [])
+        await flushUntil { cell.currentModelForMeasurement?.markedUnread == true }
+        #expect(cell.currentModelForMeasurement?.cacheMarkState == .orange)
+    }
+
     @Test
     @MainActor
     func unreadRefreshKeepsTableHeightInLockstepWithTheReconfiguredCell() async throws {

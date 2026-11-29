@@ -314,6 +314,9 @@ extension DockSplitStore {
     ) {
         mutateAgentRuntime(panelId: panelId, updatesAgentAttention: true) {
             if lifecycle != .error { $0.agentUsageLimitKeys.remove(key) } // (cm-128.5) as Workspace.setAgentLifecycle does
+            // (cm-128.21) The Dock has no row and reads no clock, so a Claude change while docked leaves the carried one stale: no
+            // clock comes back on undocking, and the pane's next hook event in a workspace makes a true one.
+            if key == AgentCacheClockEntry.claudeAgentKey { $0.agentCacheClock = nil }
             $0.agentLifecycleStates[key] = lifecycle
         }
     }
@@ -340,6 +343,7 @@ extension DockSplitStore {
         mutateAgentRuntime(panelId: panelId, updatesAgentAttention: true) {
             didClear = $0.agentLifecycleStates.removeValue(forKey: key) != nil
             $0.agentUsageLimitKeys.remove(key) // (cm-128.5) as Workspace.clearAgentLifecycle does
+            if key == AgentCacheClockEntry.claudeAgentKey { $0.agentCacheClock = nil } // (cm-128.21) as setAgentLifecycle above
         }
         return didClear
     }

@@ -1,3 +1,4 @@
+import CmuxAgentJournal
 import CmuxFoundation
 import Darwin
 import Foundation
@@ -1093,6 +1094,30 @@ struct AgentHibernationTests {
 
         expectTrue(workspace.resumeAgentHibernation(panelId: panelId, focus: false))
         expectEqual(workspace.agentHibernationLifecycleState(panelId: panelId, fallback: nil), .unknown)
+    }
+
+    /// cm-128.21: resuming a hibernated Claude pane clears the pane's lifecycle states (`clearAgentLifecycleStates(panelId:)`), and
+    /// its cache clock with them, until the resumed session's first hook event reads the transcript again.
+    @MainActor
+    @Test
+    func testResumingAHibernatedClaudePaneDropsItsCacheClockAsFound() throws {
+        let workspace = Workspace()
+        let panelId = try #require(workspace.focusedPanelId)
+        let snapshot = SessionRestorableAgentSnapshot(
+            kind: .claude,
+            sessionId: "claude-cache-clock-on-resume",
+            workingDirectory: "/tmp/cmux-agent-hibernation",
+            launchCommand: launch("claude", "/usr/local/bin/claude", cwd: "/tmp/cmux-agent-hibernation")
+        )
+        workspace.setAgentLifecycle(key: "claude_code", panelId: panelId, lifecycle: .idle)
+        let clock = AgentCacheClockEntry(
+            panelId: panelId, agentKey: "claude_code", sessionId: "claude-cache-clock-on-resume", transcriptPath: "/t",
+            phase: .idle, requestStartedAt: Date().addingTimeInterval(-48 * 60), lifetime: 3600, state: .orange)
+        workspace.agentCacheClocksByPanelId[panelId] = clock
+        workspace.enterAgentHibernation(panelId: panelId, agent: snapshot, lastActivityAt: Date(timeIntervalSince1970: 0))
+        #expect(workspace.agentCacheClocksByPanelId[panelId] == clock, "hibernating took the clock")
+        expectTrue(workspace.resumeAgentHibernation(panelId: panelId, focus: false))
+        #expect(workspace.agentCacheClocksByPanelId[panelId] == nil, "as found: the resume clears the pane's lifecycle states and its clock")
     }
 
     @MainActor

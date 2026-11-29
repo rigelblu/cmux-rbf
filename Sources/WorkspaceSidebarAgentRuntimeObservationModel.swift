@@ -20,6 +20,16 @@ final class WorkspaceSidebarAgentRuntimeObservationModel {
     /// Agent keys per pane whose `.error` is a typed usage limit (cm-128.5): the triangle's tooltip reads it.
     @ObservationIgnored
     private(set) var agentUsageLimitKeysByPanelId: [UUID: Set<String>] = [:]
+    /// The Claude cache clocks, one per pane whose newest Claude session is live (cm-128.21): derived from the transcript, held in
+    /// memory beside the usage-limit flags, never saved.
+    @ObservationIgnored
+    private(set) var agentCacheClocksByPanelId: [UUID: AgentCacheClockEntry] = [:]
+    /// The newest cache read asked for each pane, so a slower, older read writes nothing. The counter only goes up, so a number
+    /// outlives the pane it was given to and never matches a later pane's. (cm-128.21)
+    @ObservationIgnored
+    private var agentCacheClockLatestRequestByPanelId: [UUID: Int] = [:]
+    @ObservationIgnored
+    private var agentCacheClockRequestCounter = 0
     @ObservationIgnored
     private(set) var changeGeneration: UInt64 = 0
 
@@ -78,6 +88,27 @@ final class WorkspaceSidebarAgentRuntimeObservationModel {
         guard agentUsageLimitKeysByPanelId != newValue else { return }
         agentUsageLimitKeysByPanelId = newValue
         notifyChanged()
+    }
+
+    func setAgentCacheClocksByPanelId(_ newValue: [UUID: AgentCacheClockEntry]) { // (cm-128.21)
+        guard agentCacheClocksByPanelId != newValue else { return }
+        agentCacheClocksByPanelId = newValue
+        notifyChanged()
+    }
+
+    /// Asks for a cache read of `panelId` and returns its number; any earlier ask for the pane is stale from now on. (cm-128.21)
+    func nextAgentCacheClockRequest(panelId: UUID) -> Int {
+        agentCacheClockRequestCounter += 1
+        agentCacheClockLatestRequestByPanelId[panelId] = agentCacheClockRequestCounter
+        return agentCacheClockRequestCounter
+    }
+
+    func isLatestAgentCacheClockRequest(_ number: Int, panelId: UUID) -> Bool { // (cm-128.21)
+        agentCacheClockLatestRequestByPanelId[panelId] == number
+    }
+
+    func forgetAgentCacheClockRequests(panelId: UUID) { // (cm-128.21)
+        agentCacheClockLatestRequestByPanelId.removeValue(forKey: panelId)
     }
 
     func setAgentLifecycleStatesByPanelId(_ newValue: [UUID: [String: AgentHibernationLifecycleState]]) {

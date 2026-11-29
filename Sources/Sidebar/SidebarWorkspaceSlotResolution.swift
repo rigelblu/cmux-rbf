@@ -97,10 +97,12 @@ struct SidebarWorkspaceSlotResolution: Equatable, Sendable {
         loadingSpinnerPosition: SidebarIndicatorPosition,
         notificationBadgePosition: SidebarIndicatorPosition,
         unreadCount: Int,
-        markedUnread: Bool
+        markedUnread: Bool,
+        showsCacheMark: Bool = false // (cm-128.21)
     ) -> Bool {
         let marksOnLine = !agentLists.waiting.isEmpty
             || !agentLists.error.isEmpty
+            || showsCacheMark // (cm-128.21)
             || ((!agentLists.running.isEmpty || agentLists.loaderCount > 0) && loadingSpinnerPosition == .leading)
             || !agentLists.monitoring.isEmpty
         // Waiting, error, monitoring and a left loader bring the line through marksOnLine (cm-128.9).
@@ -116,15 +118,18 @@ struct SidebarWorkspaceSlotResolution: Equatable, Sendable {
         loadingSpinnerPosition: SidebarIndicatorPosition,
         notificationBadgePosition: SidebarIndicatorPosition,
         unreadCount: Int,
-        markedUnread: Bool
+        markedUnread: Bool,
+        showsCacheMark: Bool = false // (cm-128.21)
     ) -> Bool {
+        guard !showsCacheMark else { return false } // (cm-128.21) any mark replaces the quiet "Idle" (cm-128.9)
         guard showsMarkLine(
             agentLists: agentLists,
             showsAgentActivity: showsAgentActivity,
             loadingSpinnerPosition: loadingSpinnerPosition,
             notificationBadgePosition: notificationBadgePosition,
             unreadCount: unreadCount,
-            markedUnread: markedUnread
+            markedUnread: markedUnread,
+            showsCacheMark: showsCacheMark // (cm-128.21)
         ) else { return false }
         // The line guard already implies an agent list, a left loader or left news; with the other four lists empty and
         // the loader and news rejected below, idle is the only one left (cm-128.9).

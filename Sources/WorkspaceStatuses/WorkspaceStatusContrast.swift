@@ -100,32 +100,56 @@ func waitingHandYellow(for colorScheme: ColorScheme) -> NSColor {
 /// only sets the hand off from the row.
 let waitingHandOutlineInk = NSColor(srgbRed: 0x7D / 255, green: 0x66 / 255, blue: 0x08 / 255, alpha: 1)
 
+/// The eight offsets an outline copy sits at, `distance` away from the glyph: the hand's 0.5 pt, the cache mark's 1 pt (cm-128.21).
+func cmuxOutlineOffsets(distance: CGFloat) -> [CGSize] {
+    [
+        CGSize(width: -distance, height: 0), CGSize(width: distance, height: 0),
+        CGSize(width: 0, height: -distance), CGSize(width: 0, height: distance),
+        CGSize(width: -distance, height: -distance), CGSize(width: distance, height: distance),
+        CGSize(width: -distance, height: distance), CGSize(width: distance, height: -distance)
+    ]
+}
+
 /// The outline is the hand drawn eight more times under the yellow one, each copy 0.5 pt away.
-let waitingHandOutlineOffsets: [CGSize] = [
-    CGSize(width: -0.5, height: 0), CGSize(width: 0.5, height: 0),
-    CGSize(width: 0, height: -0.5), CGSize(width: 0, height: 0.5),
-    CGSize(width: -0.5, height: -0.5), CGSize(width: 0.5, height: 0.5),
-    CGSize(width: -0.5, height: 0.5), CGSize(width: 0.5, height: -0.5)
-]
+let waitingHandOutlineOffsets: [CGSize] = cmuxOutlineOffsets(distance: 0.5)
 
 /// The hand's outline in the AppKit row: eight image views holding the hand's image in ink, each
 /// `waitingHandOutlineOffsets` away from the view's bounds, drawn by the same image view the yellow hand
 /// is drawn by, so each copy is fitted into the slot exactly as the hand is.
 final class WaitingHandOutlineView: NSView {
     private let copies: [NSImageView]
+    /// The copies sit `distance` from the glyph, in `ink`: the hand's 0.5 pt of Amber by default; the cache mark's 1 pt in the
+    /// row's text colour on the selected row and 0.5 pt in the solver's ink off it (cm-128.21).
+    private var offsets: [CGSize]
+
+    /// A row that is selected and then not keeps one view, so the distance can change.
+    var distance: CGFloat {
+        didSet {
+            guard distance != oldValue else { return }
+            offsets = cmuxOutlineOffsets(distance: distance)
+            needsLayout = true
+        }
+    }
 
     var image: NSImage? {
         didSet { copies.forEach { $0.image = image } }
     }
 
-    override init(frame frameRect: NSRect) {
-        copies = waitingHandOutlineOffsets.map { _ in
+    var ink: NSColor {
+        didSet { copies.forEach { $0.contentTintColor = ink } }
+    }
+
+    init(distance: CGFloat = 0.5, ink: NSColor = waitingHandOutlineInk) {
+        offsets = cmuxOutlineOffsets(distance: distance)
+        self.distance = distance
+        self.ink = ink
+        copies = offsets.map { _ in
             let view = NSImageView()
             view.imageScaling = .scaleProportionallyDown
-            view.contentTintColor = waitingHandOutlineInk
+            view.contentTintColor = ink
             return view
         }
-        super.init(frame: frameRect)
+        super.init(frame: .zero)
         copies.forEach { addSubview($0) }
     }
 
@@ -135,7 +159,7 @@ final class WaitingHandOutlineView: NSView {
 
     override func layout() {
         super.layout()
-        for (view, offset) in zip(copies, waitingHandOutlineOffsets) {
+        for (view, offset) in zip(copies, offsets) {
             view.frame = bounds.offsetBy(dx: offset.width, dy: offset.height)
         }
     }
