@@ -1,6 +1,7 @@
 import AppKit
 import CmuxAgentChat
 import Combine
+import SwiftUI
 import WebKit
 import XCTest
 
@@ -472,7 +473,7 @@ final class MarkdownPanelTests: XCTestCase {
             reusedPointerDownCount += 1
         }
 
-        MarkdownWebRenderer.dismantleNSView(reusedWebView, coordinator: coordinator)
+        MarkdownWebRenderer.releaseWebView(reusedWebView, coordinator: coordinator)
         reusedWebView.onPointerDown?()
 
         XCTAssertEqual(
@@ -487,10 +488,153 @@ final class MarkdownPanelTests: XCTestCase {
             discardedPointerDownCount += 1
         }
 
-        MarkdownWebRenderer.dismantleNSView(discardedWebView, coordinator: coordinator)
+        MarkdownWebRenderer.releaseWebView(discardedWebView, coordinator: coordinator)
         discardedWebView.onPointerDown?()
 
         XCTAssertEqual(discardedPointerDownCount, 0)
+    }
+
+    // MARK: - One web view, several SwiftUI mounts (#cm-146)
+    //
+    // A panel has one web view, and every SwiftUI mount of its renderer reuses
+    // it: the newest mount takes it. A pane rebuild (dragging the only tab out
+    // of a pane, so the pane closes) can mount a second renderer that never
+    // reaches the window and is then removed, taking the web view with it. The
+    // mount still on screen kept updating a web view that was no longer inside
+    // it, and the pane stayed blank until a maximize remounted it. Each test
+    // below drives one order SwiftUI was seen to use, and expects the web view
+    // back in the window.
+
+    private final class MountSwitch: ObservableObject {
+        @Published var isMounted = true
+        @Published var markdown = "# Mounted\n"
+    }
+
+    private struct SwitchableRenderer: View {
+        @ObservedObject var mount: MountSwitch
+        let session: MarkdownRendererSession
+        let panelId: UUID
+        let workspaceId: UUID
+
+        var body: some View {
+            if mount.isMounted {
+                MarkdownWebRenderer(
+                    markdown: mount.markdown,
+                    theme: MarkdownWebTheme.resolve(backgroundColor: .windowBackgroundColor),
+                    backgroundColor: .windowBackgroundColor,
+                    isVisibleInUI: true,
+                    panelId: panelId,
+                    workspaceId: workspaceId,
+                    filePath: "/tmp/cm-146-shared-web-view.md",
+                    fontSize: 15,
+                    fontFamily: MarkdownFontFamily.systemDefault,
+                    maxContentWidth: MarkdownMaxWidthSettings.defaultCSSPixels,
+                    session: session,
+                    onRequestPanelFocus: {}
+                )
+            }
+        }
+    }
+
+    @MainActor
+    private struct SharedWebViewMounts {
+        let session = MarkdownRendererSession()
+        let panelId = UUID()
+        let workspaceId = UUID()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+
+        func makeHost(_ mount: MountSwitch) -> NSHostingView<SwitchableRenderer> {
+            let host = NSHostingView(rootView: SwitchableRenderer(
+                mount: mount,
+                session: session,
+                panelId: panelId,
+                workspaceId: workspaceId
+            ))
+            host.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+            return host
+        }
+    }
+
+    private func settle(_ hosts: NSView...) {
+        for host in hosts { host.layoutSubtreeIfNeeded() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        for host in hosts { host.layoutSubtreeIfNeeded() }
+    }
+
+    /// Tom's 12:18:17 order: a mount off screen takes the web view, and the
+    /// mount on screen is updated after. The update must take it back.
+    func testOnScreenMountTakesTheSharedWebViewBackOnUpdate() throws {
+        let mounts = SharedWebViewMounts()
+        let onScreenMount = MountSwitch()
+        let onScreen = mounts.makeHost(onScreenMount)
+        mounts.window.contentView = onScreen
+        settle(onScreen)
+        let webView = try XCTUnwrap(mounts.session.webView)
+        XCTAssertTrue(webView.window === mounts.window, "precondition: the first mount shows the web view")
+
+        let offScreen = mounts.makeHost(MountSwitch())
+        settle(offScreen)
+        XCTAssertTrue(webView.isDescendant(of: offScreen), "precondition: the off-screen mount took the web view")
+
+        onScreenMount.markdown = "# Updated\n"
+        settle(onScreen)
+
+        XCTAssertTrue(
+            webView.window === mounts.window,
+            "After an off-screen mount takes the panel's web view, the next update of the mount on screen must put it back in the window; it was left out and the pane read blank."
+        )
+        withExtendedLifetime(offScreen) {}
+    }
+
+    /// The other half of the same rebuild: the off-screen mount that took the
+    /// web view is removed, and no update reaches the mount on screen.
+    func testRemovingTheMountThatTookTheSharedWebViewReturnsItToTheWindow() throws {
+        let mounts = SharedWebViewMounts()
+        let onScreen = mounts.makeHost(MountSwitch())
+        mounts.window.contentView = onScreen
+        settle(onScreen)
+        let webView = try XCTUnwrap(mounts.session.webView)
+        XCTAssertTrue(webView.window === mounts.window, "precondition: the first mount shows the web view")
+
+        let offScreenMount = MountSwitch()
+        let offScreen = mounts.makeHost(offScreenMount)
+        settle(offScreen)
+        XCTAssertTrue(webView.isDescendant(of: offScreen), "precondition: the off-screen mount took the web view")
+
+        offScreenMount.isMounted = false
+        settle(offScreen)
+
+        XCTAssertTrue(
+            webView.window === mounts.window,
+            "Removing the mount that took the panel's web view must hand it back to the mount in the window, without waiting for that mount's next update."
+        )
+    }
+
+    /// A mount that joins the window after another mount took the web view
+    /// off screen: joining the window must take it back.
+    func testMountJoiningTheWindowTakesBackAnOffScreenSharedWebView() throws {
+        let mounts = SharedWebViewMounts()
+        let later = mounts.makeHost(MountSwitch())
+        settle(later)
+        let webView = try XCTUnwrap(mounts.session.webView)
+
+        let elsewhere = mounts.makeHost(MountSwitch())
+        settle(elsewhere)
+        XCTAssertTrue(webView.isDescendant(of: elsewhere), "precondition: the newer off-screen mount took the web view")
+
+        mounts.window.contentView = later
+        settle(later)
+
+        XCTAssertTrue(
+            webView.window === mounts.window,
+            "A mount that joins the window while the panel's web view sits in a mount off screen must take it back."
+        )
+        withExtendedLifetime(elsewhere) {}
     }
 
     func testMarkdownWebViewReattachDoesNotRefreshInsideHostCallback() async {
