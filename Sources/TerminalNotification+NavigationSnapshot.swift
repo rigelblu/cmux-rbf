@@ -11,6 +11,7 @@ extension TerminalNotification {
             retargetsToLiveSurfaceOwner: retargetsToLiveSurfaceOwner,
             isRead: isRead,
             queuedAt: queuedAt, // (cm-128.11)
+            createdAt: createdAt, // (cm-128.22)
             clickAction: clickAction?.notificationNavigationAction,
             scrollRow: scrollPosition?.row,
             scrollTotalRows: scrollPosition?.totalRows,

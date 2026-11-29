@@ -34,4 +34,11 @@ public protocol UnreadWorkspaceTargeting: AnyObject {
     /// know maps to itself. The walk maps one side at a time through this, never both, since two panes in
     /// one container are two panes.
     func owningPanelId(workspaceId: UUID, surfaceId: UUID) -> UUID
+
+    /// Whether the unread walk opens `stop` before every other pane (`cm-128.22`). The default is no pane, which is `.11`'s order.
+    func cacheWarnsFirst(_ stop: UnreadQueueStop) -> Bool
+}
+
+extension UnreadWorkspaceTargeting {
+    public func cacheWarnsFirst(_ stop: UnreadQueueStop) -> Bool { false }
 }

@@ -208,7 +208,7 @@ Environment:
 | `dismiss-notification` | Remove one notification, or remove already-read notifications with `--all-read`. |
 | `mark-notification-read` | Mark one notification, a workspace/surface scope, or all notifications read. |
 | `open-notification` | Focus the notification's workspace/surface and mark it read. |
-| `jump-to-unread` | Focus the unread pane that has waited longest. |
+| `jump-to-unread` | Focus the unread pane that has waited longest, or first one whose Claude agent is about to go cold. |
 | `jump-to-last-prompt` | Focus the surface where you last submitted an agent prompt. |
 | `clear-notifications` | Clear queued notifications, optionally scoped to a workspace, surface, and `--window` context. |
 | `left-sidebar` | Show, hide, focus, and read the left (workspace) sidebar. |

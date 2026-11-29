@@ -1,8 +1,10 @@
 import AppKit
 import CmuxControlSocket
+import CmuxNotifications
 import CmuxRemoteSession
 import CmuxTerminalCore
 import CmuxWorkspaces
+import CmuxAgentJournal
 import Foundation
 import Testing
 
@@ -154,6 +156,34 @@ struct RemoteTmuxNotificationLifecycleTests {
         #expect(aliases.surfaceAliases[mirrorSurfaceID] == mirrorSurfaceID)
         let sessionSurfaceID = try #require(sessionMirror.controlPaneLocations().first?.pane.panel.id)
         #expect(aliases.surfaceAliases[sessionSurfaceID] == sessionSurfaceID)
+    }
+
+    /// cm-128.22: a remote tmux pane's notification names the inner surface while its Claude clock lives on the container panel.
+    /// ⌘⇧U's order asks the app's seam, which maps the surface to the container the way the queue's exclusion does.
+    @Test
+    func aRemoteTmuxPaneWithAnOrangeClockOnItsContainerGoesFirstThroughTheAppsSeam() throws {
+        TerminalNotificationStore.shared.clearAll()
+        let harness = try Harness()
+        defer { harness.tearDown() }
+        try harness.publishSinglePane()
+
+        let sessionMirror = try #require(harness.workspace.remoteTmuxSessionMirror)
+        let containerPanelID = try #require(sessionMirror.panelIdByWindow[2])
+        let mirror = try #require(harness.workspace.remoteTmuxWindowMirror(forPanelId: containerPanelID))
+        let innerSurfaceID = try #require(mirror.panel(forPane: 4)).id
+        #expect(innerSurfaceID != containerPanelID, "control: the inner surface is not the container")
+        harness.workspace.setAgentLifecycle(key: "claude_code", panelId: containerPanelID, lifecycle: .idle)
+        harness.workspace.agentCacheClocksByPanelId[containerPanelID] = AgentCacheClockEntry(
+            panelId: containerPanelID, agentKey: "claude_code", sessionId: "remote", transcriptPath: "/t", phase: .idle,
+            requestStartedAt: Date().addingTimeInterval(-50 * 60), lifetime: 3600, state: .orange)
+        let notification = TerminalNotification(
+            id: UUID(), tabId: harness.workspace.id, surfaceId: innerSurfaceID, title: "t", subtitle: "", body: "",
+            createdAt: Date(timeIntervalSince1970: 100), queuedAt: Date(timeIntervalSince1970: 100), isRead: false, isPutBack: false)
+        let stop = try #require(UnreadQueue.stops(in: [notification.notificationNavigationSnapshot]).first)
+
+        let appDelegate = try #require(AppDelegate.shared)
+        let targeting: any UnreadWorkspaceTargeting = appDelegate.notificationNavSeams
+        #expect(targeting.cacheWarnsFirst(stop), "the remote tmux pane was passed over: its clock is on the container")
     }
 
     @Test

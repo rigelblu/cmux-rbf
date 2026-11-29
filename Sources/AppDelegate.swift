@@ -748,8 +748,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// AppDelegate` retain cycle (which would pin the app-host test instance). See `AppDelegate+NotificationNavSeams.swift`.
     lazy var notificationNavSeams = NotificationNavSeamAdapter(owner: self)
     lazy var notificationClickPerformer = NotificationClickPerformer(finder: notificationNavSeams)
-    lazy var notificationNavigation: NotificationNavigationCoordinator =
-        NotificationNavigationCoordinator(
+    lazy var notificationNavigation: NotificationNavigationCoordinator = {
+        let coordinator = NotificationNavigationCoordinator(
             store: notificationNavSeams,
             windows: notificationNavSeams,
             unreadTargeting: notificationNavSeams,
@@ -764,6 +764,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self.jumpToOldestUnread(excludingPane: excludedPane)?.id
             }
         )
+#if DEBUG
+        // (cm-128.22) Once per walk: how many stops go first, of how many.
+        coordinator.queueObserver = { goingFirst, stops in
+            cmuxDebugLog("notificationNav.queue first=\(goingFirst) stops=\(stops)")
+        }
+#endif
+        return coordinator
+    }()
     /// OS notification delivery/response coordination, extracted into
     /// `CmuxNotifications`. The app target injects the concrete
     /// `UNUserNotificationCenter`, terminal identifiers from

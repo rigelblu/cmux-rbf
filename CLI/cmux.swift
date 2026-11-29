@@ -23307,7 +23307,7 @@ struct CMUXCLI {
             return String(localized: "cli.help.jumpToUnread", defaultValue: """
             Usage: cmux jump-to-unread
 
-            Focus the unread pane that has waited longest, matching the Notifications page action.
+            Focus the unread pane that has waited longest, or first one whose Claude agent is about to go cold, matching the Notifications page action.
 
             Flags:
               --json                Print JSON

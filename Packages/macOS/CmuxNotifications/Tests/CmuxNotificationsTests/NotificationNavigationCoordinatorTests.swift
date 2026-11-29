@@ -64,6 +64,14 @@ private final class FakeUnreadTargeting: UnreadWorkspaceTargeting {
         frontmostFocusedPanes.first
     }
 
+    /// Surfaces whose cache warning sends their pane first (cm-128.22).
+    var warnsFirst: Set<UUID> = []
+
+    func cacheWarnsFirst(_ stop: UnreadQueueStop) -> Bool {
+        guard case .workspace(_, let surfaceId?) = stop.target else { return false }
+        return warnsFirst.contains(surfaceId)
+    }
+
     /// Surfaces whose owning panel differs from the surface id (a remote tmux pane in a container panel).
     var owningPanels: [UUID: UUID] = [:]
 
@@ -1162,5 +1170,131 @@ struct UnreadQueueWalkTests {
 
         #expect(opened == elsewhere.id)
         #expect(!openRouting.log.contains { $0.contains("tab=\(String(tab.uuidString.prefix(4)))") }, "control: his pane is never opened")
+    }
+}
+
+
+// MARK: - cm-128.22: a pane whose agent is about to go cold goes first
+
+@Suite(.serialized)
+@MainActor
+struct NotificationNavigationGoesFirstTests {
+    private func queued(_ tab: UUID, _ surface: UUID, at seconds: Int) -> NotificationNavSnapshot {
+        snapshot(tabId: tab, surfaceId: surface, queuedAt: seconds)
+    }
+
+    @Test("the named pane opens before an older one; with none named the oldest opens")
+    func namedPaneOpensFirst() {
+        let tab = UUID(), a = UUID(), b = UUID(), c = UUID()
+        let na = queued(tab, a, at: 100), nb = queued(tab, b, at: 200), nc = queued(tab, c, at: 300)
+        let store = FakeStore()
+        store.orderedNotifications = [nc, nb, na]
+        let unread = FakeUnreadTargeting()
+        #expect(makeCoordinator(store: store, unreadTargeting: unread).jumpToOldestUnread() == na.id)
+        unread.warnsFirst = [b]
+        #expect(makeCoordinator(store: store, unreadTargeting: unread).jumpToOldestUnread() == nb.id)
+    }
+
+    @Test("a restart summary older than the named pane does not open first")
+    func summaryOlderThanTheNamedPaneIsNotAskedBeforeIt() {
+        let tab = UUID(), a = UUID(), b = UUID()
+        let store = FakeStore()
+        store.orderedNotifications = [queued(tab, b, at: 200), queued(tab, a, at: 100)]
+        let unread = FakeUnreadTargeting()
+        unread.warnsFirst = [b]
+        var asked: [Date?] = []
+        let opened = makeCoordinator(store: store, unreadTargeting: unread).jumpToOldestUnread(openRestartSummary: { before in
+            asked.append(before)
+            return before.map { Date(timeIntervalSince1970: 50) <= $0 } ?? true
+        })
+        #expect(opened == store.orderedNotifications.first { $0.surfaceId == b }?.id, "an older summary opened ahead of the pane about to go cold")
+        #expect(asked.isEmpty, "the walk asked about a summary before a pane that goes first: \(asked)")
+    }
+
+    /// Scenario 234: a and c are older and newer than b; b and c warn. With him on b, the press reads b and opens c; with b and c
+    /// read, the next press opens a. Without `goesFirst` the first press opens a.
+    @Test("with him on a named pane the press reads it and opens the next named one, then the rest oldest first")
+    func onTheNamedPanePassesToTheNextNamedOne() {
+        let tab = UUID(), a = UUID(), b = UUID(), c = UUID()
+        let na = queued(tab, a, at: 100), nb = queued(tab, b, at: 200), nc = queued(tab, c, at: 300)
+        let store = FakeStore()
+        store.orderedNotifications = [nc, nb, na]
+        let unread = FakeUnreadTargeting()
+        unread.warnsFirst = [b, c]
+        unread.frontmostFocusedPanes = [.workspace(tabId: tab, surfaceId: b)]
+        let openRouting = FakeOpenRouting()
+        let coordinator = makeCoordinator(store: store, unreadTargeting: unread, openRouting: openRouting)
+
+        #expect(coordinator.jumpToOldestUnread() == nc.id, "the press opened something other than the second warning pane")
+        #expect(openRouting.log.count == 2, "it reads the pane he's on, then opens the next: \(openRouting.log)")
+        #expect(openRouting.log[0].contains("notif=\(String(nb.id.uuidString.prefix(4)))"), "b was read first: \(openRouting.log)")
+        #expect(openRouting.log[1].contains("notif=\(String(nc.id.uuidString.prefix(4)))"), "c was opened second: \(openRouting.log)")
+
+        store.orderedNotifications = [na] // b and c are read now
+        unread.frontmostFocusedPanes = [.workspace(tabId: tab, surfaceId: c)]
+        #expect(coordinator.jumpToOldestUnread() == na.id, "the next press opens the oldest of the rest")
+    }
+
+    @Test("the branch every entrance takes, with the exclusion mapped through the owning panel, sends the named pane first too")
+    func namedPaneGoesFirstWhenTheExclusionMapsThroughTheOwningPanel() {
+        let tab = UUID(), a = UUID(), b = UUID()
+        let na = queued(tab, a, at: 100), nb = queued(tab, b, at: 200)
+        let store = FakeStore()
+        store.orderedNotifications = [nb, na]
+        let unread = FakeUnreadTargeting()
+        unread.warnsFirst = [b]
+        #expect(makeCoordinator(store: store, unreadTargeting: unread).jumpToOldestUnread(mapsExclusionThroughOwningPanel: true) == nb.id)
+        #expect(makeCoordinator(store: store, unreadTargeting: unread).jumpToOldestUnread(mapsExclusionThroughOwningPanel: false) == nb.id)
+    }
+
+    @Test("the observer is told once per walk how many stops go first and how many there are")
+    func theObserverFiresOncePerWalk() {
+        let tab = UUID(), a = UUID(), b = UUID(), c = UUID()
+        let store = FakeStore()
+        store.orderedNotifications = [queued(tab, c, at: 300), queued(tab, b, at: 200), queued(tab, a, at: 100)]
+        let unread = FakeUnreadTargeting()
+        let coordinator = makeCoordinator(store: store, unreadTargeting: unread)
+        var told: [[Int]] = []
+        coordinator.queueObserver = { told.append([$0, $1]) }
+
+        _ = coordinator.jumpToOldestUnread()
+        unread.warnsFirst = [b, c]
+        _ = coordinator.jumpToOldestUnread(mapsExclusionThroughOwningPanel: true)
+        store.orderedNotifications = []
+        _ = coordinator.jumpToOldestUnread()
+
+        #expect(told == [[0, 3], [2, 3], [0, 0]], "once per walk, with the counts of that walk: \(told)")
+    }
+
+    @Test("Ctrl+Cmd+U sends the focused warning pane back through the real marker, and the walk opens the next one, never the pane")
+    func ctrlCmdUThroughTheMarkerNeverReopensTheWarningPane() {
+        let tab = UUID(), a = UUID(), b = UUID()
+        let na = queued(tab, a, at: 100), nb = queued(tab, b, at: 200)
+        let store = FakeStore()
+        store.orderedNotifications = [nb, na]
+        let unread = FakeUnreadTargeting()
+        unread.warnsFirst = [b]
+        let focused = FakeFocusedResolving()
+        focused.focusedTargetValue = .workspace(tabId: tab, surfaceId: b)
+        focused.targetsWithNotifications = [.workspace(tabId: tab, surfaceId: b)]
+        let openRouting = FakeOpenRouting()
+        let coordinator = makeCoordinator(store: store, unreadTargeting: unread, openRouting: openRouting, focusedResolving: focused)
+
+        let opened = coordinator.markFocusedNotificationAsOldestUnreadAndJumpToNextLatestUnread()
+
+        #expect(opened == na.id, "the pane ⌘⌃U sent back opened again because it warns")
+        #expect(!openRouting.log.contains { $0.contains("notif=\(String(nb.id.uuidString.prefix(4)))") }, "\(openRouting.log)")
+    }
+
+    @Test("Ctrl+Cmd+U's sent-back pane is excluded even while it warns")
+    func theExcludedPaneStaysOut() {
+        let tab = UUID(), a = UUID(), b = UUID()
+        let na = queued(tab, a, at: 100), nb = queued(tab, b, at: 200)
+        let store = FakeStore()
+        store.orderedNotifications = [nb, na]
+        let unread = FakeUnreadTargeting()
+        unread.warnsFirst = [b]
+        #expect(makeCoordinator(store: store, unreadTargeting: unread)
+            .jumpToOldestUnread(excludingPane: .workspace(tabId: tab, surfaceId: b)) == na.id)
     }
 }
