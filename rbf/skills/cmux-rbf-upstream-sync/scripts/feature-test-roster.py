@@ -202,6 +202,11 @@ def main():
     for chunk in log.split("\0")[1:]:
         head, _, names = chunk.partition("\x02")
         sha, _, msg = head.partition("\x01")
+        # A `sync |` commit carries upstream's files, and its message names fork ids for what the sync kept, never
+        # for those files: the first sync, 78c47c346c, is one single-parent commit whose 4 ids credited 5 upstream
+        # test files to the fork (#cm-97.3, 2026-11-29). A real sync merge lists no files here anyway
+        if msg.lstrip().startswith("sync |"):
+            continue
         tags = set(TAG.findall(msg))
         files = [n for n in names.split("\n") if n and TEST_FILE.match(n)]
         for tag in tags:
