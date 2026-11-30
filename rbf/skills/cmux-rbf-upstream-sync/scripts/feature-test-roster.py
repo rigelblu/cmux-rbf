@@ -19,7 +19,8 @@ an `@Test` function or that carries `@Suite`. Swift Testing reports results unde
 
 Choices where the brief is silent (CONTROLS.md lists them):
   - tags come from each commit's whole message, matching the brief's `--grep` (which reads the body too), as
-    `#cm-<n>[.<n>…]`; a commit that names several tags lists its files under each. measure.sh reads subjects only for
+    `#cm-<n>[.<n>…]`; a commit that names several tags lists its files under each, except a commit whose subject
+    starts `sync |`, which carries upstream's files and credits none (#cm-97.3). measure.sh reads subjects only for
     the conflict-feature map; here the wider read only adds files to check
   - `--grep '(#cm-N'` read literally also matches longer tags (`(#cm-73.43` when N is `7`); this tool matches whole tags
   - test files are those under `cmuxTests/`, `cmuxCLITests/` and `Packages/*/*/Tests/` (`cmuxCLITests/` is where
@@ -202,9 +203,11 @@ def main():
     for chunk in log.split("\0")[1:]:
         head, _, names = chunk.partition("\x02")
         sha, _, msg = head.partition("\x01")
-        # A `sync |` commit carries upstream's files, and its message names fork ids for what the sync kept, never
-        # for those files: the first sync, 78c47c346c, is one single-parent commit whose 4 ids credited 5 upstream
-        # test files to the fork (#cm-97.3, 2026-11-29). A real sync merge lists no files here anyway
+        # A `sync |` commit carries upstream's files, and the ids in its message would credit every one of them to
+        # the fork: the first sync, 78c47c346c, is one single-parent commit whose 4 ids credited 5 upstream test
+        # files (#cm-97.3, 2026-11-29). A fork line a sync adds to such a file (#cm-22's field in
+        # SidebarWorkspaceRowSuspensionTests) loses only its id here; S3 still checks it line by line, and the file
+        # stays in the roster through its own features' commits. A real sync merge lists no files here anyway
         if msg.lstrip().startswith("sync |"):
             continue
         tags = set(TAG.findall(msg))
