@@ -26,8 +26,10 @@
 # A package with one known red runs with that test skipped, never left out: RBF_PACKAGE_TEST_SKIPS below.
 #
 # Left out on purpose:
-#   - CmuxFoundation: its test target doesn't type-check under Xcode 27 (upstream's
-#     `SSHPTYReplayOutputFilterTests.swift`), which is why the drop planner's suites live in CmuxWorkspaces
+#   - CmuxFoundation: its test target doesn't type-check under Xcode 27, in upstream's own test files
+#     (`SSHPTYReplayOutputFilterTests.swift` first; `SSHAgentSocketResolverTests.swift:29` on 2026-11-29). So the
+#     fork's suites that test CmuxFoundation live in CmuxWorkspaces: the drop planner's (#cm-106), and since
+#     #cm-97.3 `cm-14`'s three zoom suites and `cm-17`'s icon suite
 #   - CmuxSimulator: its UI tests depend on the DeviceKit chrome installed on the machine, not on this tree
 RBF_PACKAGE_TEST_PATHS=(
   "Packages/macOS/CmuxWorkspaces"
