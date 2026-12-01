@@ -12,7 +12,7 @@ extension DockSplitStore {
     }
 
     /// Applies exact unread state for a global-Dock surface through one policy.
-    func applyWindowDockUnreadState(_ isUnread: Bool, panelId: UUID) {
+    func applyWindowDockUnreadState(_ isUnread: Bool, panelId: UUID, times: UnreadMarkTimes? = nil) { // (cm-128.23) times
         guard scope == .global,
               let notificationStore = resolvedNotificationStore() else {
             return
@@ -20,7 +20,8 @@ extension DockSplitStore {
         if isUnread {
             notificationStore.markWindowDockSurfaceUnread(
                 windowId: workspaceId,
-                surfaceId: panelId
+                surfaceId: panelId,
+                at: times ?? .now()
             )
         } else {
             notificationStore.clearWindowDockSurfaceUnread(

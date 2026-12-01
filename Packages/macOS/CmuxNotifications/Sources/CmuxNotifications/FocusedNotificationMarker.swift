@@ -125,7 +125,8 @@ public final class FocusedNotificationMarker {
         }
     }
 
-    /// The pane had no notification: it gets his mark, behind all news (cm-128.11: unchanged logic).
+    /// The pane had no notification: it gets his mark (cm-128.11: unchanged logic), which the app sets as Send to Back's, its marked
+    /// time 1 ms before its place, so it never goes first (cm-128.23).
     /// - Returns: the pane to exclude from the follow-on walk: the marked panel, by the id its mark is
     ///   kept under, which can differ from the focused surface id.
     private func markPaneOrWorkspaceUnread(tabId: UUID, surfaceId: UUID?) -> UnreadQueueTarget {

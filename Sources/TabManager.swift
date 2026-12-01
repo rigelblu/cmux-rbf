@@ -7417,6 +7417,9 @@ extension TabManager {
         let promptBatch = SurfaceResumeRunPromptBatch.shared
         promptBatch.beginRestorePass()
         defer { promptBatch.endRestorePass() }
+        // (cm-128.23) One launch-stamp pass over every workspace, joined by an outer launch pass when there is one.
+        UnreadMarkLaunchStamps.shared.beginPass(keys: UnreadMarkLaunchStamps.keys(workspaces: snapshot.workspaces))
+        defer { UnreadMarkLaunchStamps.shared.endPass() }
 
         isRestoringSessionSnapshot = true
         defer { isRestoringSessionSnapshot = false }

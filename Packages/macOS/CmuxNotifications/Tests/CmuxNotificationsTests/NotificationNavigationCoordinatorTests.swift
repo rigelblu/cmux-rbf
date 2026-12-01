@@ -4,13 +4,20 @@ import Testing
 
 // MARK: - Fakes
 
-/// Scriptable notification store: an ordered snapshot list plus the unread-id
-/// set and the two unread predicates, with a log of every `markRead`.
+/// Scriptable notification store: an ordered snapshot list, his marks with their places, and the two unread predicates, with a log
+/// of every `markRead`. (cm-128.23) The marks are the one input: the workspace-indicator set and the Dock list `.11`'s walk read
+/// are derived from them, so a test states one queue and the walk of either build reads it.
 @MainActor
 private final class FakeStore: NotificationNavigationStoreReading {
     var orderedNotifications: [NotificationNavSnapshot] = []
-    var workspaceUnreadIndicatorIds: Set<UUID> = []
-    var windowDockUnreadTargets: [WindowDockUnreadTarget] = []
+    var unreadMarks: [UnreadQueueMark] = []
+    var workspaceUnreadIndicatorIds: Set<UUID> {
+        Set(unreadMarks.compactMap { if case .workspace(let tabId, _) = $0.target { return tabId } else { return nil } })
+    }
+    var windowDockUnreadTargets: [WindowDockUnreadTarget] {
+        unreadMarks.sorted { $0.queuedAt < $1.queuedAt }
+            .compactMap { if case .windowDock(let dock) = $0.target { return dock } else { return nil } }
+    }
     var manualUnreadTabs: Set<UUID> = []
     var restoredUnreadTabs: Set<UUID> = []
     private(set) var markedReadIds: [UUID] = []
@@ -21,6 +28,21 @@ private final class FakeStore: NotificationNavigationStoreReading {
     func markRead(id: UUID) { markedReadIds.append(id) }
     func clearWindowDockUnread(_ target: WindowDockUnreadTarget) {
         clearedWindowDockTargets.append(target)
+        unreadMarks.removeAll { $0.target == .windowDock(target) }
+    }
+
+    /// Reads a notification the way the app's routed open does on success (cm-128.23).
+    func readNotification(_ id: UUID?) {
+        orderedNotifications = orderedNotifications.map { n in
+            guard n.id == id else { return n }
+            return NotificationNavSnapshot(id: n.id, tabId: n.tabId, surfaceId: n.surfaceId, panelId: n.panelId, isRead: true,
+                                           queuedAt: n.queuedAt, createdAt: n.createdAt, clickAction: n.clickAction)
+        }
+    }
+
+    /// Reads every notification on the pane or, with no panel, the workspace, as the app's pane and workspace reads do (cm-128.23).
+    func readNotifications(tabId: UUID, panelId: UUID?) {
+        for n in orderedNotifications where n.tabId == tabId && (panelId == nil || n.surfaceId == panelId) { readNotification(n.id) }
     }
 }
 
@@ -32,20 +54,35 @@ private final class FakeWindows: MainWindowContextResolving {
 }
 
 /// Scriptable unread targeting: a per-workspace preferred panel and flash
-/// predicate, with a log of flash + clear calls.
+/// predicate, with a log of flash + clear calls. (cm-128.23) With `store` set, each read changes the fake store as the app's does:
+/// a pane read takes that pane's mark and notifications, a workspace-wide read every mark and notification of the workspace, and the
+/// narrow workspace read only the workspace's own mark.
 @MainActor
 private final class FakeUnreadTargeting: UnreadWorkspaceTargeting {
     var preferredPanelByWorkspace: [UUID: UUID] = [:]
+    var representativePanelByWorkspace: [UUID: UUID] = [:]
     var shouldFlashByWorkspacePanel: Set<PanelKey> = []
     private(set) var flashedPanels: [PanelKey] = []
     private(set) var clearedJumps: [(UUID, UUID?)] = []
+    private(set) var clearedWorkspaceMarks: [UUID] = []
+    weak var store: FakeStore?
     /// Panes the fake reports as "the pane he's on" (focused pane of the key window, app frontmost).
     var frontmostFocusedPanes: [FocusedNotificationTarget] = []
 
     struct PanelKey: Hashable { let workspaceId: UUID; let panelId: UUID }
 
+    /// As `Workspace.preferredUnreadPanelIdForJump()`: the newest pane mark, else the representative panel.
     func preferredUnreadPanelIdForJump(workspaceId: UUID) -> UUID? {
-        preferredPanelByWorkspace[workspaceId]
+        if let explicit = preferredPanelByWorkspace[workspaceId] { return explicit }
+        let paneMarks = (store?.unreadMarks ?? []).compactMap { mark -> (UUID, Date)? in
+            guard case .workspace(let tabId, let panelId?) = mark.target, tabId == workspaceId else { return nil }
+            return (panelId, mark.queuedAt)
+        }
+        return paneMarks.max { $0.1 < $1.1 }?.0 ?? representativePanelByWorkspace[workspaceId]
+    }
+
+    func representativePanelIdForWorkspaceManualUnread(workspaceId: UUID) -> UUID? {
+        representativePanelByWorkspace[workspaceId]
     }
 
     func shouldTriggerManualUnreadJumpFlash(workspaceId: UUID, panelId: UUID) -> Bool {
@@ -58,6 +95,19 @@ private final class FakeUnreadTargeting: UnreadWorkspaceTargeting {
 
     func clearUnreadAfterJump(workspaceId: UUID, panelId: UUID?) {
         clearedJumps.append((workspaceId, panelId))
+        guard let store else { return }
+        if let panelId, store.unreadMarks.contains(where: { $0.target == .workspace(tabId: workspaceId, surfaceId: panelId) }) {
+            store.unreadMarks.removeAll { $0.target == .workspace(tabId: workspaceId, surfaceId: panelId) }
+            store.readNotifications(tabId: workspaceId, panelId: panelId)
+            return
+        }
+        store.unreadMarks.removeAll { if case .workspace(let tabId, _) = $0.target { return tabId == workspaceId } else { return false } }
+        store.readNotifications(tabId: workspaceId, panelId: nil)
+    }
+
+    func clearWorkspaceMarkAfterJump(workspaceId: UUID) {
+        clearedWorkspaceMarks.append(workspaceId)
+        store?.unreadMarks.removeAll { $0.target == .workspace(tabId: workspaceId, surfaceId: nil) }
     }
 
     func frontmostFocusedPane() -> UnreadQueueTarget? {
@@ -66,8 +116,11 @@ private final class FakeUnreadTargeting: UnreadWorkspaceTargeting {
 
     /// Surfaces whose cache warning sends their pane first (cm-128.22).
     var warnsFirst: Set<UUID> = []
+    /// Every stop the walk asked about going first (cm-128.23).
+    private(set) var askedGoesFirst: [UnreadQueueStop] = []
 
     func cacheWarnsFirst(_ stop: UnreadQueueStop) -> Bool {
+        askedGoesFirst.append(stop)
         guard case .workspace(_, let surfaceId?) = stop.target else { return false }
         return warnsFirst.contains(surfaceId)
     }
@@ -110,6 +163,12 @@ private func makeCoordinator(
         focusedResolving: focusedResolving
     )
 }
+
+private func mark(_ target: UnreadQueueTarget, at seconds: Int) -> UnreadQueueMark {
+    UnreadQueueMark(target: target, queuedAt: Date(timeIntervalSince1970: Double(seconds)))
+}
+
+private func short(_ id: UUID?) -> String { id.map { String($0.uuidString.prefix(4)) } ?? "nil" }
 
 private func snapshot(
     tabId: UUID,
@@ -207,8 +266,8 @@ struct NotificationNavigationCoordinatorTests {
         let openRouting = FakeOpenRouting()
         let target = WindowDockUnreadTarget(windowId: UUID(), surfaceId: UUID())
         let workspaceID = UUID()
-        store.windowDockUnreadTargets = [target]
-        store.workspaceUnreadIndicatorIds = [workspaceID]
+        store.unreadMarks = [mark(.windowDock(target), at: 1), mark(.workspace(tabId: workspaceID, surfaceId: nil), at: 2)]
+        // (cm-128.23) The Dock mark joined first: it opens first, and the workspace mark waits its turn.
         windows.orderedTargetsForUnreadJump = [
             MainWindowTarget(windowId: UUID(), workspaceIds: [workspaceID]),
         ]
@@ -243,7 +302,7 @@ struct NotificationNavigationCoordinatorTests {
             windowId: windowID,
             surfaceId: UUID()
         )
-        store.windowDockUnreadTargets = [focusedTarget, siblingTarget]
+        store.unreadMarks = [mark(.windowDock(focusedTarget), at: 1), mark(.windowDock(siblingTarget), at: 2)]
         let coordinator = makeCoordinator(store: store, openRouting: openRouting)
 
         _ = coordinator.jumpToOldestUnread(excludingPane: .windowDock(focusedTarget))
@@ -273,7 +332,7 @@ struct NotificationNavigationCoordinatorTests {
             surfaceId: focusedTarget.surfaceId
         )
         store.orderedNotifications = [focusedNotification]
-        store.windowDockUnreadTargets = [focusedTarget, siblingTarget]
+        store.unreadMarks = [mark(.windowDock(focusedTarget), at: 1), mark(.windowDock(siblingTarget), at: 2)]
         focusedResolving.focusedTargetValue = .windowDock(focusedTarget)
         focusedResolving.targetsWithNotifications = [.windowDock(focusedTarget)]
         let coordinator = makeCoordinator(
@@ -301,8 +360,8 @@ struct NotificationNavigationCoordinatorTests {
         let workspaceID = UUID()
         let workspacePanelID = UUID()
         let workspaceWindowID = UUID()
-        store.windowDockUnreadTargets = [target]
-        store.workspaceUnreadIndicatorIds = [workspaceID]
+        store.unreadMarks = [mark(.windowDock(target), at: 1), mark(.workspace(tabId: workspaceID, surfaceId: workspacePanelID), at: 2)]
+        // (cm-128.23) the workspace pane's mark joined after the Dock mark
         windows.orderedTargetsForUnreadJump = [
             MainWindowTarget(
                 windowId: workspaceWindowID,
@@ -337,7 +396,7 @@ struct NotificationNavigationCoordinatorTests {
         let openRouting = FakeOpenRouting()
         let tab = UUID(), panel = UUID(), windowId = UUID()
         // No openable notifications, but the workspace carries an unread indicator.
-        store.workspaceUnreadIndicatorIds = [tab]
+        store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: panel), at: 1)]
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: windowId, workspaceIds: [tab])]
         unread.preferredPanelByWorkspace[tab] = panel
         unread.shouldFlashByWorkspacePanel = [.init(workspaceId: tab, panelId: panel)]
@@ -361,7 +420,7 @@ struct NotificationNavigationCoordinatorTests {
         let windows = FakeWindows()
         let unread = FakeUnreadTargeting()
         let tab = UUID(), panel = UUID(), windowId = UUID()
-        store.workspaceUnreadIndicatorIds = [tab]
+        store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: panel), at: 1)]
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: windowId, workspaceIds: [tab])]
         unread.preferredPanelByWorkspace[tab] = panel
         // shouldFlash is empty → no flash.
@@ -382,9 +441,9 @@ struct NotificationNavigationCoordinatorTests {
         openRouting.windowSucceeds = false
         openRouting.fallbackSucceeds = false
         let tab = UUID()
-        store.workspaceUnreadIndicatorIds = [tab]
+        let panel = UUID()
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: UUID(), workspaceIds: [tab])]
-        unread.preferredPanelByWorkspace[tab] = UUID()
+        store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: panel), at: 1)]
         let coordinator = makeCoordinator(
             store: store, windows: windows, unreadTargeting: unread, openRouting: openRouting
         )
@@ -402,7 +461,7 @@ struct NotificationNavigationCoordinatorTests {
         let unread = FakeUnreadTargeting()
         let openRouting = FakeOpenRouting()
         let tab = UUID(), panel = UUID()
-        store.workspaceUnreadIndicatorIds = [tab]
+        store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: panel), at: 1)]
         // Registry lags during early startup: no targets...
         windows.orderedTargetsForUnreadJump = []
         // ...but the active tab manager already owns the unread workspace.
@@ -574,7 +633,7 @@ struct NotificationNavigationCoordinatorTests {
         let windows = FakeWindows()
         let unread = FakeUnreadTargeting()
         let tab = UUID(), panel = UUID(), windowId = UUID()
-        store.workspaceUnreadIndicatorIds = [tab]
+        store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: panel), at: 1)]
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: windowId, workspaceIds: [tab])]
         unread.preferredPanelByWorkspace[tab] = panel
         let coordinator = makeCoordinator(store: store, windows: windows, unreadTargeting: unread)
@@ -750,7 +809,7 @@ struct UnreadQueueWalkTests {
         let tabA = UUID(), surfaceA = UUID()
         let markedTab = UUID(), markedPanel = UUID(), windowId = UUID()
         store.orderedNotifications = [queued(tabA, surfaceA, at: 1)]
-        store.workspaceUnreadIndicatorIds = [markedTab]
+        store.unreadMarks = [mark(.workspace(tabId: markedTab, surfaceId: markedPanel), at: 2)] // (cm-128.23) after A's news
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: windowId, workspaceIds: [markedTab])]
         unread.preferredPanelByWorkspace[markedTab] = markedPanel
         unread.frontmostFocusedPanes = [.workspace(tabId: tabA, surfaceId: surfaceA)]
@@ -768,7 +827,7 @@ struct UnreadQueueWalkTests {
         let openRouting = FakeOpenRouting()
         let store = FakeStore()
         let ownTab = UUID(), ownPanel = UUID(), otherTab = UUID(), otherPanel = UUID(), windowId = UUID()
-        store.workspaceUnreadIndicatorIds = [ownTab, otherTab]
+        store.unreadMarks = [mark(.workspace(tabId: ownTab, surfaceId: ownPanel), at: 1), mark(.workspace(tabId: otherTab, surfaceId: otherPanel), at: 2)]
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: windowId, workspaceIds: [ownTab, otherTab])]
         unread.preferredPanelByWorkspace[ownTab] = ownPanel
         unread.preferredPanelByWorkspace[otherTab] = otherPanel
@@ -807,8 +866,10 @@ struct UnreadQueueWalkTests {
         #expect(coordinator.jumpToOldestUnread() == ok.id)
     }
 
-    @Test("news comes before every mark, whatever the marks' age")
-    func newsBeforeMarks() {
+    // (cm-128.23) Rewritten on purpose: `.11` asserted news before every mark, whatever its age. With `.23` a mark takes its place in
+    // the one line: a Dock mark older than the news opens first, a workspace mark newer than it waits.
+    @Test("news and marks take one line by place: an older mark opens before newer news")
+    func newsAndMarksTakeOneLineByPlace() {
         let store = FakeStore()
         let windows = FakeWindows()
         let unread = FakeUnreadTargeting()
@@ -817,23 +878,23 @@ struct UnreadQueueWalkTests {
         let dock = WindowDockUnreadTarget(windowId: UUID(), surfaceId: UUID())
         let markedTab = UUID()
         store.orderedNotifications = [news]
-        store.windowDockUnreadTargets = [dock]
-        store.workspaceUnreadIndicatorIds = [markedTab]
+        store.unreadMarks = [mark(.windowDock(dock), at: 5), mark(.workspace(tabId: markedTab, surfaceId: nil), at: 11)]
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: UUID(), workspaceIds: [markedTab])]
         let coordinator = makeCoordinator(store: store, windows: windows, unreadTargeting: unread, openRouting: openRouting)
 
-        #expect(coordinator.jumpToOldestUnread() == news.id)
-        #expect(openRouting.log.count == 1)
+        #expect(coordinator.jumpToOldestUnread() == nil, "the Dock mark at 5 joined before the news at 9")
+        #expect(openRouting.log == ["windowDock(window=\(short(dock.windowId)),surf=\(short(dock.surfaceId)))"])
     }
 
-    @Test("Dock marks are taken in the order the store lists them, first mark first")
+    // (cm-128.23) Renamed: a Dock mark's order is its place, not the store's list.
+    @Test("Dock marks are taken by place, earliest first")
     func dockMarksTakeTheStoreListFromTheFront() {
         let store = FakeStore()
         let openRouting = FakeOpenRouting()
         let windowId = UUID()
         let x = WindowDockUnreadTarget(windowId: windowId, surfaceId: UUID())
         let y = WindowDockUnreadTarget(windowId: windowId, surfaceId: UUID())
-        store.windowDockUnreadTargets = [x, y]
+        store.unreadMarks = [mark(.windowDock(y), at: 2), mark(.windowDock(x), at: 1)]
         let coordinator = makeCoordinator(store: store, openRouting: openRouting)
 
         _ = coordinator.jumpToOldestUnread()
@@ -911,7 +972,7 @@ struct UnreadQueueWalkTests {
         let windowId = UUID()
         let own = WindowDockUnreadTarget(windowId: windowId, surfaceId: UUID())
         let next = WindowDockUnreadTarget(windowId: windowId, surfaceId: UUID())
-        store.windowDockUnreadTargets = [own, next]
+        store.unreadMarks = [mark(.windowDock(own), at: 1), mark(.windowDock(next), at: 2)]
         unread.frontmostFocusedPanes = [.windowDock(own)]
         let coordinator = makeCoordinator(store: store, unreadTargeting: unread, openRouting: openRouting)
 
@@ -927,7 +988,7 @@ struct UnreadQueueWalkTests {
         let unread = FakeUnreadTargeting()
         let openRouting = FakeOpenRouting()
         let tab = UUID(), panel = UUID(), otherPanel = UUID()
-        store.workspaceUnreadIndicatorIds = [tab]
+        store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: panel), at: 1)]
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: UUID(), workspaceIds: [tab])]
         unread.preferredPanelByWorkspace[tab] = panel
         let coordinator = makeCoordinator(store: store, windows: windows, unreadTargeting: unread, openRouting: openRouting)
@@ -1014,7 +1075,7 @@ struct UnreadQueueWalkTests {
         let unread = FakeUnreadTargeting()
         let openRouting = FakeOpenRouting()
         let tab = UUID(), surfaceX = UUID(), containerP = UUID()
-        store.workspaceUnreadIndicatorIds = [tab]
+        store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: containerP), at: 1)]
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: UUID(), workspaceIds: [tab])]
         unread.preferredPanelByWorkspace[tab] = containerP
         unread.owningPanels[surfaceX] = containerP
@@ -1033,7 +1094,7 @@ struct UnreadQueueWalkTests {
         let openRouting = FakeOpenRouting()
         let tab = UUID(), surfaceX = UUID(), containerP = UUID()
         let otherTab = UUID(), otherPanel = UUID()
-        store.workspaceUnreadIndicatorIds = [tab, otherTab]
+        store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: containerP), at: 1), mark(.workspace(tabId: otherTab, surfaceId: otherPanel), at: 2)]
         windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: UUID(), workspaceIds: [tab, otherTab])]
         unread.preferredPanelByWorkspace[tab] = containerP
         unread.preferredPanelByWorkspace[otherTab] = otherPanel
@@ -1255,7 +1316,7 @@ struct NotificationNavigationGoesFirstTests {
         let unread = FakeUnreadTargeting()
         let coordinator = makeCoordinator(store: store, unreadTargeting: unread)
         var told: [[Int]] = []
-        coordinator.queueObserver = { told.append([$0, $1]) }
+        coordinator.queueObserver = { told.append([$0, $1, $2]) } // (cm-128.23) the third count, stops holding only a mark
 
         _ = coordinator.jumpToOldestUnread()
         unread.warnsFirst = [b, c]
@@ -1263,7 +1324,7 @@ struct NotificationNavigationGoesFirstTests {
         store.orderedNotifications = []
         _ = coordinator.jumpToOldestUnread()
 
-        #expect(told == [[0, 3], [2, 3], [0, 0]], "once per walk, with the counts of that walk: \(told)")
+        #expect(told == [[0, 3, 0], [2, 3, 0], [0, 0, 0]], "once per walk, with the counts of that walk: \(told)")
     }
 
     @Test("Ctrl+Cmd+U sends the focused warning pane back through the real marker, and the walk opens the next one, never the pane")
@@ -1296,5 +1357,244 @@ struct NotificationNavigationGoesFirstTests {
         unread.warnsFirst = [b]
         #expect(makeCoordinator(store: store, unreadTargeting: unread)
             .jumpToOldestUnread(excludingPane: .workspace(tabId: tab, surfaceId: b)) == na.id)
+    }
+}
+
+// MARK: - cm-128.23: one first-in, first-out line, news and marks
+
+/// A walk whose reads change the fake store as the app's do: a routed open reads its notification and moves focus to its pane, and
+/// each mark read takes the mark it names (`FakeUnreadTargeting.store`).
+@MainActor
+private final class MarkWalk {
+    let store = FakeStore()
+    let windows = FakeWindows()
+    let unread = FakeUnreadTargeting()
+    let openRouting = FakeOpenRouting()
+    let focused = FakeFocusedResolving()
+    private(set) lazy var coordinator = makeCoordinator(
+        store: store, windows: windows, unreadTargeting: unread, openRouting: openRouting, focusedResolving: focused
+    )
+
+    init(windowHolding tabs: [UUID]) {
+        unread.store = store
+        windows.orderedTargetsForUnreadJump = [MainWindowTarget(windowId: UUID(), workspaceIds: tabs)]
+        openRouting.onRoutedNotification = { [store] id in store.readNotification(id) }
+        openRouting.onRoutedOpen = { [unread] tab, surface in unread.frontmostFocusedPanes = [.workspace(tabId: tab, surfaceId: surface)] }
+    }
+
+    func opened(_ tab: UUID, _ surface: UUID?) -> Bool {
+        openRouting.log.last?.contains("tab=\(short(tab)),surf=\(short(surface))") == true
+    }
+}
+
+private func at(_ seconds: Int) -> Date { Date(timeIntervalSince1970: Double(seconds)) }
+
+extension UnreadQueueWalkTests {
+    // Scenario 250, Tom's case: his fourth ⌘⌃U, on `heading`, after he marked `fifo` at 14:14:45 and sent `skill` back at 14:14:47.
+    @Test("Tom's case: the press after a send-back opens the pane he marked first, before news that joined after it")
+    func tomsFourthPressOpensHisMarkFirst() {
+        let fifo = UUID(), skill = UUID(), disk = UUID(), heading = UUID()
+        let fifoPanel = UUID(), skillS = UUID(), diskS = UUID(), headingS = UUID()
+        let walk = MarkWalk(windowHolding: [fifo, skill, disk, heading])
+        let skillN = queued(skill, skillS, at: 47), diskN = queued(disk, diskS, at: 50), headingN = queued(heading, headingS, at: 55)
+        walk.store.orderedNotifications = [headingN, diskN, skillN]
+        walk.store.unreadMarks = [mark(.workspace(tabId: fifo, surfaceId: fifoPanel), at: 45)]
+
+        let opened = walk.coordinator.jumpToOldestUnread(excludingPane: .workspace(tabId: heading, surfaceId: headingS))
+
+        #expect(opened == nil, "a mark opened, so no notification id comes back; got \(String(describing: opened)) (skill is \(skillN.id))")
+        #expect(walk.opened(fifo, fifoPanel), "fifo's marked pane opened: \(walk.openRouting.log)")
+    }
+
+    // Scenario 250, second case, and Scenario 258's first staging through the walk: A notified, B marked, C notified.
+    @Test("A notified at 10:01, B marked at 10:05, C notified at 10:09: the presses open A, B, C")
+    func aMarkBetweenTwoNotificationsOpensBetweenThem() {
+        let a = UUID(), b = UUID(), c = UUID(), aS = UUID(), bP = UUID(), cS = UUID()
+        let walk = MarkWalk(windowHolding: [a, b, c])
+        let na = queued(a, aS, at: 601), nc = queued(c, cS, at: 609)
+        walk.store.orderedNotifications = [nc, na]
+        walk.store.unreadMarks = [mark(.workspace(tabId: b, surfaceId: bP), at: 605)]
+
+        #expect(walk.coordinator.jumpToOldestUnread() == na.id)
+        #expect(walk.coordinator.jumpToOldestUnread() == nil, "B's mark is the second stop")
+        #expect(walk.opened(b, bP), "\(walk.openRouting.log)")
+        #expect(walk.coordinator.jumpToOldestUnread() == nc.id)
+    }
+
+    // Scenario 251
+    @Test("a pane with a notification at 10:05 and his mark at 10:01 is one stop at 10:01, and one press reads both")
+    func aPaneWithANotificationAndAMarkIsOneStopReadInOnePress() {
+        let tab = UUID(), p1 = UUID(), other = UUID(), p2 = UUID()
+        let walk = MarkWalk(windowHolding: [tab, other])
+        let n1 = queued(tab, p1, at: 605), n2 = queued(other, p2, at: 603)
+        walk.store.orderedNotifications = [n1, n2]
+        walk.store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: p1), at: 601)]
+
+        #expect(walk.coordinator.jumpToOldestUnread() == n1.id, "the marked pane's place is 10:01, ahead of the pane at 10:03")
+        #expect(walk.unread.clearedJumps.count == 1, "the press read the pane's mark once: \(walk.unread.clearedJumps)")
+        #expect(walk.unread.clearedJumps.first?.0 == tab && walk.unread.clearedJumps.first?.1 == p1)
+        #expect(walk.store.unreadMarks.isEmpty)
+        #expect(walk.coordinator.jumpToOldestUnread() == n2.id, "the second press opens the 10:03 pane")
+        #expect(walk.unread.clearedJumps.count == 1, "nothing read the first pane again: \(walk.unread.clearedJumps)")
+    }
+
+    // Scenario 251, a remote tmux pane: the mark is kept under the container panel C, the notification names the inner surface S.
+    @Test("a remote tmux pane's mark on its container and notification on its inner surface are one stop through the default walk")
+    func aRemoteTmuxPaneIsOneStopThroughTheDefaultWalk() {
+        let tab = UUID(), container = UUID(), inner = UUID(), other = UUID(), otherS = UUID()
+        let walk = MarkWalk(windowHolding: [tab, other])
+        walk.unread.owningPanels[inner] = container
+        let onInner = queued(tab, inner, at: 605), elsewhere = queued(other, otherS, at: 603)
+        walk.store.orderedNotifications = [onInner, elsewhere]
+        walk.store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: container), at: 601)]
+
+        #expect(walk.coordinator.jumpToOldestUnread() == onInner.id, "one stop at the mark's place, opened at its notification")
+        #expect(walk.unread.clearedJumps.map(\.1) == [container], "the same press read the container's mark")
+        #expect(walk.coordinator.jumpToOldestUnread() == elsewhere.id)
+    }
+
+    @Test("after Ctrl+Cmd+U's send-back the remote tmux pane is still one stop: the grouping map is real whatever the exclusion's")
+    func aRemoteTmuxPaneIsOneStopAfterSendToBack() {
+        let tab = UUID(), container = UUID(), inner = UUID(), sentTab = UUID(), sentS = UUID()
+        let walk = MarkWalk(windowHolding: [tab, sentTab])
+        walk.unread.owningPanels[inner] = container
+        let onInner = queued(tab, inner, at: 605), sent = queued(sentTab, sentS, at: 700)
+        walk.store.orderedNotifications = [sent, onInner]
+        walk.store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: container), at: 601)]
+        walk.focused.focusedTargetValue = .workspace(tabId: sentTab, surfaceId: sentS)
+        walk.focused.targetsWithNotifications = [.workspace(tabId: sentTab, surfaceId: sentS)]
+
+        let opened = walk.coordinator.markFocusedNotificationAsOldestUnreadAndJumpToNextLatestUnread()
+
+        #expect(opened == onInner.id, "the walk split the pane into a mark stop and a news stop: \(walk.openRouting.log)")
+        #expect(walk.unread.clearedJumps.map(\.1) == [container])
+    }
+
+    // Scenario 252
+    @Test("a workspace mark at 10:02, news at 10:03 and a Dock mark at 10:04 open in that order, a summary asked at each place")
+    func aWorkspaceMarkADockMarkAndNewsEachTakeTheirPlace() {
+        let ws = UUID(), rep = UUID(), newsTab = UUID(), newsS = UUID()
+        let dock = WindowDockUnreadTarget(windowId: UUID(), surfaceId: UUID())
+        let walk = MarkWalk(windowHolding: [ws, newsTab])
+        walk.unread.representativePanelByWorkspace[ws] = rep
+        let news = queued(newsTab, newsS, at: 603)
+        walk.store.orderedNotifications = [news]
+        walk.store.unreadMarks = [mark(.windowDock(dock), at: 604), mark(.workspace(tabId: ws, surfaceId: nil), at: 602)]
+        var asked: [Date?] = []
+        let noSummary: (Date?) -> Bool = { asked.append($0); return false }
+
+        #expect(walk.coordinator.jumpToOldestUnread(openRestartSummary: noSummary) == nil)
+        #expect(walk.opened(ws, rep), "the workspace mark opened at its representative panel: \(walk.openRouting.log)")
+        #expect(walk.coordinator.jumpToOldestUnread(openRestartSummary: noSummary) == news.id)
+        #expect(walk.coordinator.jumpToOldestUnread(openRestartSummary: noSummary) == nil)
+        #expect(walk.store.clearedWindowDockTargets == [dock])
+        #expect(walk.coordinator.jumpToOldestUnread(openRestartSummary: noSummary) == nil)
+        #expect(asked == [at(602), at(603), at(604), nil], "\(asked)")
+    }
+
+    @Test("a restart summary at 10:01 opens before a workspace mark at 10:02")
+    func aSummaryOlderThanAMarkOpensFirst() {
+        let ws = UUID()
+        let walk = MarkWalk(windowHolding: [ws])
+        walk.unread.representativePanelByWorkspace[ws] = UUID()
+        walk.store.unreadMarks = [mark(.workspace(tabId: ws, surfaceId: nil), at: 602)]
+        var asked: [Date?] = []
+
+        let opened = walk.coordinator.jumpToOldestUnread(openRestartSummary: { before in
+            asked.append(before)
+            return before.map { at(601) <= $0 } ?? true
+        })
+
+        #expect(opened == nil)
+        #expect(walk.openRouting.log.isEmpty, "the mark opened ahead of the older summary: \(walk.openRouting.log)")
+        #expect(asked == [at(602)])
+    }
+
+    @Test("opening a workspace mark reads that mark only: another pane's mark in the workspace stays")
+    func openingAWorkspaceMarkReadsThatMarkOnly() {
+        let ws = UUID(), rep = UUID(), p2 = UUID()
+        let walk = MarkWalk(windowHolding: [ws])
+        walk.unread.representativePanelByWorkspace[ws] = rep
+        walk.store.unreadMarks = [mark(.workspace(tabId: ws, surfaceId: nil), at: 602), mark(.workspace(tabId: ws, surfaceId: p2), at: 700)]
+
+        _ = walk.coordinator.jumpToOldestUnread()
+
+        #expect(walk.opened(ws, rep), "\(walk.openRouting.log)")
+        #expect(walk.unread.clearedWorkspaceMarks == [ws])
+        #expect(walk.unread.clearedJumps.isEmpty, "the workspace-wide read ran: \(walk.unread.clearedJumps)")
+        #expect(walk.store.unreadMarks == [mark(.workspace(tabId: ws, surfaceId: p2), at: 700)])
+    }
+
+    // Scenario 253, the walk's half: the stop handed to the goes-first question carries both, and goes first by its notification.
+    @Test("a stop with a notification and a mark on a warning pane goes first, and the question sees both")
+    func aStopWithANotificationAndAMarkGoesFirstByItsNotification() {
+        let tab = UUID(), warning = UUID(), older = UUID(), olderS = UUID()
+        let walk = MarkWalk(windowHolding: [tab, older])
+        walk.unread.warnsFirst = [warning]
+        let onWarning = queued(tab, warning, at: 900), news = queued(older, olderS, at: 100)
+        walk.store.orderedNotifications = [onWarning, news]
+        walk.store.unreadMarks = [mark(.workspace(tabId: tab, surfaceId: warning), at: 800)]
+
+        #expect(walk.coordinator.jumpToOldestUnread() == onWarning.id)
+        let asked = walk.unread.askedGoesFirst.first { $0.target == .workspace(tabId: tab, surfaceId: warning) }
+        #expect(asked?.newest?.id == onWarning.id)
+        #expect(asked?.mark == mark(.workspace(tabId: tab, surfaceId: warning), at: 800))
+        #expect(asked?.queuedAt == at(800))
+    }
+
+    // Scenario 254, the walk's half: the exclusion compares the workspace mark's representative panel, not the newest pane mark.
+    @Test("Ctrl+Cmd+U on P2 with a newer pane mark leaves P1's workspace mark in the queue; on P1 it leaves it out")
+    func theExclusionComparesTheRepresentativePanel() {
+        let ws = UUID(), p1 = UUID(), p2 = UUID()
+        let walk = MarkWalk(windowHolding: [ws])
+        walk.unread.representativePanelByWorkspace[ws] = p1
+        walk.store.unreadMarks = [mark(.workspace(tabId: ws, surfaceId: nil), at: 601), mark(.workspace(tabId: ws, surfaceId: p2), at: 603)]
+
+        #expect(walk.coordinator.jumpToOldestUnread(excludingPane: .workspace(tabId: ws, surfaceId: p1)) == nil)
+        #expect(walk.openRouting.log.count == 1 && walk.opened(ws, p2), "only P2's own mark is left to open: \(walk.openRouting.log)")
+
+        let second = MarkWalk(windowHolding: [ws])
+        second.unread.representativePanelByWorkspace[ws] = p1
+        second.store.unreadMarks = [mark(.workspace(tabId: ws, surfaceId: nil), at: 601), mark(.workspace(tabId: ws, surfaceId: p2), at: 603)]
+        #expect(second.coordinator.jumpToOldestUnread(excludingPane: .workspace(tabId: ws, surfaceId: p2)) == nil)
+        #expect(second.opened(ws, p1), "P1's workspace mark was left out with P2: \(second.openRouting.log)")
+        #expect(second.unread.clearedWorkspaceMarks == [ws])
+    }
+
+    // Scenario 258's second staging through the walk: D marked first and notified after, E notified after D.
+    @Test("D marked then notified, E notified after: call 1 opens D and reads both, call 2 opens E, call 3 stays")
+    func theFirstOpenReadsTheMarkSoTheThirdCallStays() {
+        let d = UUID(), dP = UUID(), e = UUID(), eS = UUID()
+        let walk = MarkWalk(windowHolding: [d, e])
+        let nd = queued(d, dP, at: 2), ne = queued(e, eS, at: 3)
+        walk.store.orderedNotifications = [ne, nd]
+        walk.store.unreadMarks = [mark(.workspace(tabId: d, surfaceId: dP), at: 1)]
+
+        #expect(walk.coordinator.jumpToOldestUnread() == nd.id)
+        #expect(walk.store.unreadMarks.isEmpty, "D's row still shows his dot after call 1")
+        #expect(walk.coordinator.jumpToOldestUnread() == ne.id)
+        let opens = walk.openRouting.log.count
+        #expect(walk.coordinator.jumpToOldestUnread() == nil)
+        #expect(walk.openRouting.log.count == opens, "call 3 went back to D: \(walk.openRouting.log)")
+    }
+
+    @Test("the observer counts the stops that hold only a mark; each open reports its kind and place")
+    func theObserversReportMarks() {
+        let a = UUID(), aS = UUID(), b = UUID(), bP = UUID(), ws = UUID(), c = UUID(), cS = UUID()
+        let dock = WindowDockUnreadTarget(windowId: UUID(), surfaceId: UUID())
+        let walk = MarkWalk(windowHolding: [a, b, ws, c])
+        walk.unread.representativePanelByWorkspace[ws] = UUID()
+        walk.store.orderedNotifications = [queued(c, cS, at: 609), queued(a, aS, at: 601)]
+        walk.store.unreadMarks = [mark(.workspace(tabId: b, surfaceId: bP), at: 605), mark(.workspace(tabId: ws, surfaceId: nil), at: 606),
+                                  mark(.windowDock(dock), at: 607)]
+        var told: [[Int]] = []
+        var kinds: [String] = []
+        walk.coordinator.queueObserver = { told.append([$0, $1, $2]) }
+        walk.coordinator.openObserver = { kinds.append("\($0.rawValue)@\(Int($1.timeIntervalSince1970))") }
+
+        for _ in 0..<5 { _ = walk.coordinator.jumpToOldestUnread() }
+
+        #expect(told.first == [0, 5, 3], "\(told)")
+        #expect(kinds == ["news@601", "mark@605", "workspace@606", "dock@607", "news@609"], "\(kinds)")
     }
 }

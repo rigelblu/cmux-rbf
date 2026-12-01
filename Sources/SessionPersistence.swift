@@ -1856,6 +1856,10 @@ struct SessionPanelSnapshot: Codable, Sendable {
     var directoryRequiresRemoteTrust: Bool? = nil
     var isPinned: Bool
     var isManuallyUnread: Bool
+    /// (cm-128.23) His mark's two times in ⌘⇧U's queue, seconds since 1970 as a notification's `queuedAt`: when he marked it, and
+    /// its place. Optional, so an older file loads: a mark with neither takes the restore's launch stamp, with one the other copies it.
+    var manualUnreadMarkedAt: TimeInterval? = nil
+    var manualUnreadQueuedAt: TimeInterval? = nil
     var hasUnreadIndicator: Bool? = nil
     var restoredUnreadContributesToWorkspace: Bool? = nil
     var notifications: [SessionNotificationSnapshot]? = nil
@@ -1946,6 +1950,10 @@ struct SessionWorkspaceSnapshot: Codable, Sendable {
     var isMuted: Bool? = nil
     var groupId: UUID? = nil
     var isManuallyUnread: Bool? = nil
+    /// (cm-128.23) His mark's two times in ⌘⇧U's queue, seconds since 1970 as a notification's `queuedAt`: when he marked it, and
+    /// its place. Optional, so an older file loads: a mark with neither takes the restore's launch stamp, with one the other copies it.
+    var manualUnreadMarkedAt: TimeInterval? = nil
+    var manualUnreadQueuedAt: TimeInterval? = nil
     var hasUnreadIndicator: Bool? = nil
     var notifications: [SessionNotificationSnapshot]? = nil
     var terminalScrollBarHidden: Bool?

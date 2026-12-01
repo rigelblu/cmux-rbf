@@ -558,13 +558,15 @@ extension DockSplitStore {
     /// Adopts durable unread state through the authority for this Dock scope.
     /// Window Docks use their injected notification store; legacy workspace
     /// Docks retain local state because they do not have a window-Dock target.
+    /// - Parameter times: (cm-128.23) the mark's two times in ⌘⇧U's queue, kept by a move or a session; nil sets both at now.
     func adoptManualUnreadState(
         _ unread: Bool,
-        panelId: UUID
+        panelId: UUID,
+        times: UnreadMarkTimes? = nil
     ) {
         if scope == .global {
             manualUnreadPanelIds.remove(panelId)
-            applyWindowDockUnreadState(unread, panelId: panelId)
+            applyWindowDockUnreadState(unread, panelId: panelId, times: times)
             return
         }
         if unread {

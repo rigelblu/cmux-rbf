@@ -21,7 +21,8 @@ public protocol UnreadWorkspaceTargeting: AnyObject {
     /// Flashes the panel to confirm a manual-unread dismissal on jump.
     func triggerUnreadIndicatorDismissFlash(workspaceId: UUID, panelId: UUID)
 
-    /// Clears the workspace's unread state after a jump opened `panelId`.
+    /// Clears the workspace's unread state after a jump opened `panelId`. (cm-128.23) With a panel, it reads that pane only, never
+    /// the workspace: the walk calls it to read a pane's mark, and the workspace's other panes are stops of their own.
     func clearUnreadAfterJump(workspaceId: UUID, panelId: UUID?)
 
     /// The pane he's on: the focused pane of the key window with cmux frontmost, or `nil` when cmux
@@ -34,6 +35,13 @@ public protocol UnreadWorkspaceTargeting: AnyObject {
     /// know maps to itself. The walk maps one side at a time through this, never both, since two panes in
     /// one container are two panes.
     func owningPanelId(workspaceId: UUID, surfaceId: UUID) -> UUID
+
+    /// The panel a workspace-level mark opens and belongs to (`cm-128.23`), as `Workspace.representativePanelIdForWorkspaceManualUnread()`.
+    func representativePanelIdForWorkspaceManualUnread(workspaceId: UUID) -> UUID?
+
+    /// Reads the workspace's own mark and its restored workspace hint after the walk opened them, and nothing else (`cm-128.23`): its
+    /// panes' marks and notifications are stops of their own.
+    func clearWorkspaceMarkAfterJump(workspaceId: UUID)
 
     /// Whether the unread walk opens `stop` before every other pane (`cm-128.22`). The default is no pane, which is `.11`'s order.
     func cacheWarnsFirst(_ stop: UnreadQueueStop) -> Bool

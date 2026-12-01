@@ -57,6 +57,10 @@ final class NotificationNavSeamAdapter:
         owner?.windowDockUnreadTargetsForNav ?? []
     }
 
+    var unreadMarks: [UnreadQueueMark] { // (cm-128.23)
+        owner?.notificationStore?.unreadMarks() ?? []
+    }
+
     func hasManualUnread(forTabId tabId: UUID) -> Bool {
         owner?.navStoreHasManualUnread(forTabId: tabId) ?? false
     }
@@ -99,6 +103,14 @@ final class NotificationNavSeamAdapter:
 
     func clearUnreadAfterJump(workspaceId: UUID, panelId: UUID?) {
         owner?.clearUnreadAfterJump(workspaceId: workspaceId, panelId: panelId)
+    }
+
+    func representativePanelIdForWorkspaceManualUnread(workspaceId: UUID) -> UUID? { // (cm-128.23)
+        owner?.representativePanelIdForWorkspaceManualUnread(workspaceId: workspaceId) ?? nil
+    }
+
+    func clearWorkspaceMarkAfterJump(workspaceId: UUID) { // (cm-128.23)
+        owner?.notificationStore?.clearWorkspaceMarkAfterJump(forTabId: workspaceId)
     }
 
     func frontmostFocusedPane() -> UnreadQueueTarget? {
@@ -414,8 +426,21 @@ extension AppDelegate {
             .triggerUnreadIndicatorDismissFlash(panelId: panelId)
     }
 
+    /// (cm-128.23) The walk reads a pane's mark or hint here after opening its stop, and that reads the pane only: opening it may
+    /// already have dismissed a restored hint, and `Workspace.clearUnreadAfterJump`'s fallback would then read every notification
+    /// and mark in the workspace, stops of their own. With no pane, upstream's workspace-wide read stays; the walk never passes none.
     func clearUnreadAfterJump(workspaceId: UUID, panelId: UUID?) {
-        unreadJumpWorkspace(forTabId: workspaceId)?.clearUnreadAfterJump(panelId: panelId)
+        guard let workspace = unreadJumpWorkspace(forTabId: workspaceId) else { return }
+        guard let panelId else {
+            workspace.clearUnreadAfterJump(panelId: nil)
+            return
+        }
+        workspace.markPanelRead(panelId)
+    }
+
+    /// The panel a workspace-level mark opens and belongs to (cm-128.23).
+    func representativePanelIdForWorkspaceManualUnread(workspaceId: UUID) -> UUID? {
+        unreadJumpWorkspace(forTabId: workspaceId)?.representativePanelIdForWorkspaceManualUnread()
     }
 
     /// The pane he's on: cmux is frontmost and this is the focused pane of the key window (cm-128.11,

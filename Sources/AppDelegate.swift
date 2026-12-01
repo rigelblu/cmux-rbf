@@ -765,9 +765,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         )
 #if DEBUG
-        // (cm-128.22) Once per walk: how many stops go first, of how many.
-        coordinator.queueObserver = { goingFirst, stops in
-            cmuxDebugLog("notificationNav.queue first=\(goingFirst) stops=\(stops)")
+        // (cm-128.22) Once per walk: how many stops go first, of how many; (cm-128.23) how many hold only a mark.
+        coordinator.queueObserver = { goingFirst, stops, marksOnly in
+            cmuxDebugLog("notificationNav.queue first=\(goingFirst) stops=\(stops) marks=\(marksOnly)")
+        }
+        // (cm-128.23) Once per stop the walk opens: what it held and its place.
+        let placeFormatter = ISO8601DateFormatter()
+        placeFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        coordinator.openObserver = { kind, place in
+            cmuxDebugLog("notificationNav.open kind=\(kind.rawValue) place=\(placeFormatter.string(from: place))")
         }
 #endif
         return coordinator
@@ -4330,6 +4336,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if let primaryWindowSnapshot {
             if !isApplyingSessionRestore {
                 SurfaceResumeRunPromptBatch.shared.beginRestorePass()
+                // (cm-128.23) The launch is one launch-stamp pass over every window it restores; it ends with the restore.
+                UnreadMarkLaunchStamps.shared.beginPass(keys: UnreadMarkLaunchStamps.keys(windows: Array(
+                    startupSnapshot?.windows.prefix(SessionPersistencePolicy.maxWindowsPerSnapshot) ?? []
+                )))
             }
             isApplyingSessionRestore = true
 #if DEBUG
@@ -4589,6 +4599,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         isApplyingSessionRestore = false
         if wasApplyingSessionRestore {
             SurfaceResumeRunPromptBatch.shared.endRestorePass()
+            UnreadMarkLaunchStamps.shared.endPass() // (cm-128.23)
             NotificationCenter.default.post(name: .mainWindowContextsDidChange, object: self)
         }
         if isScreenChangeCaptureSuppressed {
@@ -4667,6 +4678,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             )
         if !isApplyingSessionRestore {
             SurfaceResumeRunPromptBatch.shared.beginRestorePass()
+            UnreadMarkLaunchStamps.shared.beginPass(keys: UnreadMarkLaunchStamps.keys(windows: snapshotWindows)) // (cm-128.23)
         }
         isApplyingSessionRestore = true
         startupSessionSnapshot = nil
@@ -11226,10 +11238,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let isRestoringSessionWindowSnapshot = sessionWindowSnapshot != nil
         if isRestoringSessionWindowSnapshot {
             SurfaceResumeRunPromptBatch.shared.beginRestorePass()
+            // (cm-128.23) A window's workspaces and its Dock share one launch-stamp pass.
+            UnreadMarkLaunchStamps.shared.beginPass(keys: sessionWindowSnapshot.map(UnreadMarkLaunchStamps.keys(window:)) ?? [])
         }
         defer {
             if isRestoringSessionWindowSnapshot {
                 SurfaceResumeRunPromptBatch.shared.endRestorePass()
+                UnreadMarkLaunchStamps.shared.endPass()
             }
         }
 

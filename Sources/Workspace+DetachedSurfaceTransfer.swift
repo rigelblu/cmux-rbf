@@ -53,6 +53,9 @@ extension Workspace {
         let customTitle: String?
         let customTitleSource: Workspace.CustomTitleSource?
         let manuallyUnread: Bool
+        /// The mark's two times in ⌘⇧U's queue, carried so a moved pane keeps its place (cm-128.23); nil with no mark or times
+        /// nobody kept.
+        var manualUnreadTimes: UnreadMarkTimes? = nil
         let restoredUnreadIndicator: RestoredPanelUnreadIndicator?
         /// The panel's last submitted prompt, carried so the destination
         /// sidebar keeps it. Unlike ``Workspace/panelGitBranches``, nothing
@@ -123,6 +126,7 @@ extension Workspace {
                 customTitle: customTitle,
                 customTitleSource: customTitleSource,
                 manuallyUnread: manuallyUnread,
+                manualUnreadTimes: manualUnreadTimes, // (cm-128.23)
                 restoredUnreadIndicator: restoredUnreadIndicator,
                 promptState: promptState,
                 programStatusStore: programStatusStore,

@@ -99,8 +99,10 @@ extension AppDelegate {
         workspaceFor(tabId: panel.tabId)?.markPanelRead(panel.panelId)
     }
 
+    /// ⌘⌃U's fallback on a pane with nothing to send back (its only caller): the mark Send to Back sets reads as sent back
+    /// (cm-128.23), so it never goes first.
     func markPanelUnread(_ panel: FocusedPanel) {
-        workspaceFor(tabId: panel.tabId)?.markPanelUnread(panel.panelId)
+        workspaceFor(tabId: panel.tabId)?.markPanelUnread(panel.panelId, at: .sentBack(at: Date()))
     }
 
     /// (cm-128.11) Send to Back: the store's one function over one explicit target.

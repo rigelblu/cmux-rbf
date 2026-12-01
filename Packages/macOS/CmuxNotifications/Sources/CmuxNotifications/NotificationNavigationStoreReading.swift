@@ -19,11 +19,18 @@ public protocol NotificationNavigationStoreReading: AnyObject {
 
     /// The set of workspace ids that currently carry an unread indicator.
     /// Mirrors `notificationStore.workspaceUnreadIndicatorIds`.
+    /// cmux-rbf (cm-128.23): the walk no longer reads this; it reads `unreadMarks`. Kept because it is upstream's; a cut would conflict at every sync.
     var workspaceUnreadIndicatorIds: Set<UUID> { get }
 
     /// Surface-scoped unread targets owned by per-window Docks, oldest first: the order the marks were
-    /// set, which is the order the unread walk takes them (cm-128.11, Tom grill Q94).
+    /// set, which was the order the unread walk took them before cm-128.23 (cm-128.11, Tom grill Q94).
+    /// cmux-rbf (cm-128.23): the walk no longer reads this; it orders Dock marks by place through `unreadMarks`. Kept because it is
+    /// upstream's; a cut would conflict at every sync.
     var windowDockUnreadTargets: [WindowDockUnreadTarget] { get }
+
+    /// Every mark in the unread queue with its place (`cm-128.23`): each workspace pane's mark and contributing restored hint, each
+    /// workspace's own mark and restored hint, and each window-Dock surface's mark. The walk orders them among the notifications.
+    var unreadMarks: [UnreadQueueMark] { get }
 
     /// Whether the workspace carries a manually-set unread indicator.
     func hasManualUnread(forTabId tabId: UUID) -> Bool
