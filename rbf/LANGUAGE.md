@@ -23,3 +23,8 @@ The pane holds two pages and shows one at a time. *"Canvas"* named the second un
 
 # 🔵⋯ The Agent Pane (`#cm-126.3`)
 - **Agent Pane** — the pane beside one agent that is its interface to Tom, showing its updates in any medium (a Figma board inside the agent's page, a Claude artifact, a web page); opened and steered by `cmux agent-pane show`, its tab captioned "Agent Pane"; it belongs to the agent's terminal. Not the agent's own terminal pane, not the Figma pane `cmux figma open` makes, and not upstream's Agent Chat (Tom's naming decision, 2026-11-01, which replaced "agent reader"). *"the agent's Agent Pane opened beside it", "show it in your Agent Pane"*
+
+# 🔵⋯ The unread queue (`#cm-128.23`)
+"Mark pane" cost Tom a question on 2026-11-30 — *"Remind me what you mean by mark pane"*, then *"A mark pane is just me marking it on the red, right?"*. Mark is one thing he does; the pane is where it sits.
+
+- **Mark** — Tom's own unread flag on a pane, workspace or Dock tab, set with "Mark Tab as Unread" or ⌘⌃U; it shows the same red as an agent's notification, but no agent sent it. Since `#cm-128.23` it takes a place in ⌘⇧U's first-in, first-out queue like a notification does. Not the sidebar's agent marks (the hand, the hourglass), which cmux draws from an agent's state. Say *a pane you marked*, never *mark pane*. *"your mark on B opens after A", "⌘⌃U sends your mark to the back"*
