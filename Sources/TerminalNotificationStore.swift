@@ -308,6 +308,11 @@ final class TerminalNotificationStore: ObservableObject {
     private var manualUnreadSurfaceTargetsByRecency: [WindowDockUnreadTarget] = []
     private(set) var panelDerivedUnreadWorkspaceIds: Set<UUID> = []
     private(set) var restoredUnreadWorkspaceIds: Set<UUID> = []
+    // (cm-128.23) Each store mark's two times in ⌘⇧U's queue: written when the mark is set, its place moved only by Send to Back,
+    // deleted with the mark. A workspace pane's mark keeps its times in `Workspace` (`manualUnreadMarkedAt`, `manualUnreadQueuedAt`).
+    private(set) var manualUnreadWorkspaceTimes: [UUID: UnreadMarkTimes] = [:]
+    private(set) var restoredUnreadWorkspaceTimes: [UUID: UnreadMarkTimes] = [:]
+    private(set) var windowDockUnreadTimes: [WindowDockUnreadTarget: UnreadMarkTimes] = [:]
     @Published private(set) var focusedReadIndicatorByTabId: [UUID: UUID] = [:] {
         didSet {
             // The sidebar/pane read-indicator presentation derives from this map
@@ -575,6 +580,41 @@ final class TerminalNotificationStore: ObservableObject {
         manualUnreadSurfaceTargetsByRecency
     }
 
+    /// Every mark in ⌘⇧U's queue with its place (cm-128.23), the one builder the walk (through the navigation seam) and Send to Back
+    /// read: each workspace's pane marks and counting restored hints (`Workspace.unreadQueueMarks()`), each workspace's own mark and
+    /// restored hint, and each window-Dock surface's mark.
+    func unreadMarks() -> [UnreadQueueMark] {
+        var marks: [UnreadQueueMark] = []
+        for tabId in panelDerivedUnreadWorkspaceIds {
+            marks.append(contentsOf: queueWorkspace(forTabId: tabId)?.unreadQueueMarks() ?? [])
+        }
+        for tabId in manualUnreadWorkspaceIds.union(restoredUnreadWorkspaceIds) {
+            // The workspace's own mark and its restored hint are one stop: the earlier place, with that one's marked time.
+            let times = [manualUnreadWorkspaceTimes[tabId], restoredUnreadWorkspaceTimes[tabId]].compactMap { $0 }
+            guard let earliest = times.min(by: { $0.queuedAt < $1.queuedAt }) else { continue }
+            marks.append(earliest.mark(on: .workspace(tabId: tabId, surfaceId: nil)))
+        }
+        for target in manualUnreadSurfaceTargetsByRecency {
+            guard let times = windowDockUnreadTimes[target] else { continue }
+            marks.append(times.mark(on: .windowDock(target)))
+        }
+        return marks
+    }
+
+    /// The workspace whose pane marks the queue reads (cm-128.23), found as `clearWorkspacePanelUnread` finds it.
+    private func queueWorkspace(forTabId tabId: UUID) -> Workspace? {
+        guard let appDelegate = AppDelegate.shared else { return nil }
+        return appDelegate.workspaceFor(tabId: tabId) ?? appDelegate.tabManager?.tabs.first(where: { $0.id == tabId })
+    }
+
+    /// Reads a workspace's own mark and its restored workspace hint after ⌘⇧U opened them, and nothing else (cm-128.23): its panes'
+    /// marks and notifications are stops of their own. `markRead(forTabId:)` stays the workspace-wide read for its other callers.
+    func clearWorkspaceMarkAfterJump(forTabId tabId: UUID) {
+        let didClearMark = mutateWorkspaceManualUnread(false, forTabId: tabId)
+        let didClearHint = mutateWorkspaceRestoredUnread(false, forTabId: tabId)
+        if didClearMark || didClearHint { refreshUnreadPresentation() }
+    }
+
     private func refreshUnreadPresentation() {
         let nextMenuSnapshot = NotificationMenuSnapshotBuilder.make(
             notifications: notifications,
@@ -821,24 +861,29 @@ final class TerminalNotificationStore: ObservableObject {
     }
 
     @discardableResult
-    private func setWorkspaceManualUnread(_ isUnread: Bool, forTabId tabId: UUID) -> Bool {
-        guard mutateWorkspaceManualUnread(isUnread, forTabId: tabId) else { return false }
+    private func setWorkspaceManualUnread(_ isUnread: Bool, forTabId tabId: UUID, at times: UnreadMarkTimes = .now()) -> Bool {
+        guard mutateWorkspaceManualUnread(isUnread, forTabId: tabId, at: times) else { return false } // (cm-128.23) times
         refreshUnreadPresentation()
         return true
     }
 
     /// Mutates workspace manual-unread state without publishing an intermediate projection.
     @discardableResult
-    private func mutateWorkspaceManualUnread(_ isUnread: Bool, forTabId tabId: UUID) -> Bool {
+    private func mutateWorkspaceManualUnread(_ isUnread: Bool, forTabId tabId: UUID, at times: UnreadMarkTimes = .now()) -> Bool {
         if isUnread {
-            return manualUnreadWorkspaceIds.insert(tabId).inserted
+            // (cm-128.23) An insert writes the times; a mark already set keeps its own.
+            guard manualUnreadWorkspaceIds.insert(tabId).inserted else { return false }
+            manualUnreadWorkspaceTimes[tabId] = times
+            return true
         }
+        manualUnreadWorkspaceTimes.removeValue(forKey: tabId) // (cm-128.23)
         return manualUnreadWorkspaceIds.remove(tabId) != nil
     }
 
     private func clearWorkspaceManualUnread() {
         guard !manualUnreadWorkspaceIds.isEmpty else { return }
         manualUnreadWorkspaceIds = []
+        manualUnreadWorkspaceTimes = [:] // (cm-128.23)
         refreshUnreadPresentation()
     }
 
@@ -846,13 +891,15 @@ final class TerminalNotificationStore: ObservableObject {
     private func setSurfaceManualUnread(
         _ isUnread: Bool,
         forTabId tabId: UUID,
-        surfaceId: UUID
+        surfaceId: UUID,
+        at times: UnreadMarkTimes = .now() // (cm-128.23)
     ) -> Bool {
         let ownerWasUnread = manualUnreadSurfaceIdsByOwnerId[tabId]?.isEmpty == false
         guard mutateSurfaceManualUnread(
             isUnread,
             forTabId: tabId,
-            surfaceId: surfaceId
+            surfaceId: surfaceId,
+            at: times
         ) else {
             return false
         }
@@ -869,7 +916,8 @@ final class TerminalNotificationStore: ObservableObject {
     private func mutateSurfaceManualUnread(
         _ isUnread: Bool,
         forTabId tabId: UUID,
-        surfaceId: UUID
+        surfaceId: UUID,
+        at times: UnreadMarkTimes = .now() // (cm-128.23)
     ) -> Bool {
         mutateSurfaceManualUnread(
             isUnread,
@@ -878,7 +926,8 @@ final class TerminalNotificationStore: ObservableObject {
                     workspaceId: tabId,
                     surfaceId: surfaceId
                 )
-            )
+            ),
+            at: times
         )
     }
 
@@ -886,7 +935,8 @@ final class TerminalNotificationStore: ObservableObject {
     @discardableResult
     private func mutateSurfaceManualUnread<Keys: Sequence>(
         _ isUnread: Bool,
-        for keys: Keys
+        for keys: Keys,
+        at times: UnreadMarkTimes = .now() // (cm-128.23) the times an inserted mark takes
     ) -> Bool where Keys.Element == SidebarSurfaceUnreadKey {
         var didChange = false
         var removedTargets = Set<WindowDockUnreadTarget>()
@@ -910,9 +960,11 @@ final class TerminalNotificationStore: ObservableObject {
             if isUnread {
                 manualUnreadSurfaceKeys.insert(key)
                 manualUnreadSurfaceTargetsByRecency.append(target)
+                windowDockUnreadTimes[target] = times // (cm-128.23)
             } else {
                 manualUnreadSurfaceKeys.remove(key)
                 removedTargets.insert(target)
+                windowDockUnreadTimes.removeValue(forKey: target) // (cm-128.23)
             }
         }
         if !removedTargets.isEmpty {
@@ -936,6 +988,7 @@ final class TerminalNotificationStore: ObservableObject {
         manualUnreadSurfaceIdsByOwnerId.removeAll()
         manualUnreadSurfaceKeys.removeAll()
         manualUnreadSurfaceTargetsByRecency.removeAll()
+        windowDockUnreadTimes.removeAll() // (cm-128.23)
         refreshUnreadPresentation()
     }
 
@@ -953,6 +1006,7 @@ final class TerminalNotificationStore: ObservableObject {
             ))
         }
         manualUnreadSurfaceTargetsByRecency.removeAll { $0.windowId == tabId }
+        windowDockUnreadTimes = windowDockUnreadTimes.filter { $0.key.windowId != tabId } // (cm-128.23)
         refreshUnreadPresentation()
         return true
     }
@@ -995,8 +1049,8 @@ final class TerminalNotificationStore: ObservableObject {
     }
 
     @discardableResult
-    private func setWorkspaceRestoredUnread(_ isUnread: Bool, forTabId tabId: UUID) -> Bool {
-        guard mutateWorkspaceRestoredUnread(isUnread, forTabId: tabId) else {
+    private func setWorkspaceRestoredUnread(_ isUnread: Bool, forTabId tabId: UUID, at times: UnreadMarkTimes = .now()) -> Bool {
+        guard mutateWorkspaceRestoredUnread(isUnread, forTabId: tabId, at: times) else { // (cm-128.23) times
             return false
         }
         refreshUnreadPresentation()
@@ -1005,16 +1059,21 @@ final class TerminalNotificationStore: ObservableObject {
 
     /// Mutates restored workspace unread state without publishing a projection.
     @discardableResult
-    private func mutateWorkspaceRestoredUnread(_ isUnread: Bool, forTabId tabId: UUID) -> Bool {
+    private func mutateWorkspaceRestoredUnread(_ isUnread: Bool, forTabId tabId: UUID, at times: UnreadMarkTimes = .now()) -> Bool {
         if isUnread {
-            return restoredUnreadWorkspaceIds.insert(tabId).inserted
+            // (cm-128.23) An insert writes the times; a hint already set keeps its own.
+            guard restoredUnreadWorkspaceIds.insert(tabId).inserted else { return false }
+            restoredUnreadWorkspaceTimes[tabId] = times
+            return true
         }
+        restoredUnreadWorkspaceTimes.removeValue(forKey: tabId) // (cm-128.23)
         return restoredUnreadWorkspaceIds.remove(tabId) != nil
     }
 
     private func clearWorkspaceRestoredUnread() {
         guard !restoredUnreadWorkspaceIds.isEmpty else { return }
         restoredUnreadWorkspaceIds = []
+        restoredUnreadWorkspaceTimes = [:] // (cm-128.23)
         refreshUnreadPresentation()
     }
 
@@ -1046,8 +1105,8 @@ final class TerminalNotificationStore: ObservableObject {
     }
 
     @discardableResult
-    func restoreUnreadIndicator(forTabId tabId: UUID) -> Bool {
-        setWorkspaceRestoredUnread(true, forTabId: tabId)
+    func restoreUnreadIndicator(forTabId tabId: UUID, at times: UnreadMarkTimes = .now()) -> Bool { // (cm-128.23) times
+        setWorkspaceRestoredUnread(true, forTabId: tabId, at: times)
     }
 
     @discardableResult
@@ -1737,6 +1796,15 @@ final class TerminalNotificationStore: ObservableObject {
             if !existing.isRead { supersededUnreadQueuedAt.append(existing.queuedAt) }
             return true
         }
+        // (cm-128.23) The workspace's mark and the surface's Dock mark give way to the notification below; it keeps their place, as it
+        // keeps a replaced notification's. Only this record path hands a mark's place on.
+        if manualUnreadWorkspaceIds.contains(notification.tabId), let times = manualUnreadWorkspaceTimes[notification.tabId] {
+            supersededUnreadQueuedAt.append(times.queuedAt)
+        }
+        if let surfaceId = notification.surfaceId,
+           let times = windowDockUnreadTimes[WindowDockUnreadTarget(windowId: notification.tabId, surfaceId: surfaceId)] {
+            supersededUnreadQueuedAt.append(times.queuedAt)
+        }
         // (cm-128.11, Tom grill Q75) A pane that notifies again keeps its place in ⌘⇧U's queue: the new
         // notification takes the earliest "unread since" among the unread ones it replaces, else its own.
         if let inherited = supersededUnreadQueuedAt.min(), inherited < notification.queuedAt {
@@ -2148,8 +2216,9 @@ final class TerminalNotificationStore: ObservableObject {
         }
     }
 
-    func markUnread(forTabId tabId: UUID) {
-        setWorkspaceManualUnread(true, forTabId: tabId)
+    /// - Parameter times: (cm-128.23) the mark's two times; a restore passes the saved ones, else both are now.
+    func markUnread(forTabId tabId: UUID, at times: UnreadMarkTimes = .now()) {
+        setWorkspaceManualUnread(true, forTabId: tabId, at: times)
         setWorkspaceRestoredUnread(false, forTabId: tabId)
     }
 
@@ -2157,9 +2226,10 @@ final class TerminalNotificationStore: ObservableObject {
         markWindowDockSurfaceUnread(windowId: tabId, surfaceId: surfaceId)
     }
 
+    /// - Parameter times: (cm-128.23) the mark's two times, when a move or a session kept them; a mark already set keeps its own.
     @discardableResult
-    func markWindowDockSurfaceUnread(windowId: UUID, surfaceId: UUID) -> Bool {
-        setSurfaceManualUnread(true, forTabId: windowId, surfaceId: surfaceId)
+    func markWindowDockSurfaceUnread(windowId: UUID, surfaceId: UUID, at times: UnreadMarkTimes = .now()) -> Bool {
+        setSurfaceManualUnread(true, forTabId: windowId, surfaceId: surfaceId, at: times)
     }
 
     @discardableResult
@@ -2178,8 +2248,13 @@ final class TerminalNotificationStore: ObservableObject {
     /// - Returns: per target, in the order given, whether it had a notification. `false`: it had none, so nothing was sent; a Dock
     ///   target got its Dock mark here and a target with no surface got the workspace mark here, but for a workspace pane the caller
     ///   leaves its own mark (a workspace pane's mark lives in `Workspace`).
+    /// (cm-128.23) His marks go back with them: the targets' marks are read before anything is dropped, so they order the stops with
+    /// the notifications, and each mark still present takes its stop's stamp; a target holding only a mark is stamped too.
     @discardableResult
     func sendToBack(_ targets: [UnreadQueueTarget], now: Date = Date()) -> [Bool] {
+        // (cm-128.23) Step 1: the targets' marks, before any is dropped.
+        let owningPanelId: (UUID, UUID) -> UUID = { Self.appOwningPanelId($0, $1) }
+        let takenMarks = unreadMarks(on: targets)
         var answers: [Bool] = []
         var matchers: [(TerminalNotification) -> Bool] = []
         var newestOfTargets: [TerminalNotification] = []
@@ -2201,15 +2276,17 @@ final class TerminalNotificationStore: ObservableObject {
             switch target {
             case .windowDock(let dockTarget):
                 if manualUnreadSurfaceTargetsByRecency.contains(dockTarget) {
+                    // Its place moves with its stop's stamp below (cm-128.23).
                     manualUnreadSurfaceTargetsByRecency.removeAll { $0 == dockTarget }
                     manualUnreadSurfaceTargetsByRecency.append(dockTarget)
                 } else {
-                    markWindowDockSurfaceUnread(windowId: dockTarget.windowId, surfaceId: dockTarget.surfaceId)
+                    // (cm-128.23) A mark Send to Back sets reads as sent back, so it never goes first.
+                    markWindowDockSurfaceUnread(windowId: dockTarget.windowId, surfaceId: dockTarget.surfaceId, at: .sentBack(at: now))
                 }
             case .workspace(let tabId, let surfaceId):
                 // `.4` pinned this guard: with no notification and no pane, the workspace itself is marked.
                 if surfaceId == nil, !workspaceIsUnread(forTabId: tabId) {
-                    setWorkspaceManualUnread(true, forTabId: tabId)
+                    setWorkspaceManualUnread(true, forTabId: tabId, at: .sentBack(at: now)) // (cm-128.23)
                 }
             }
         }
@@ -2244,16 +2321,29 @@ final class TerminalNotificationStore: ObservableObject {
                 if goesBack { sent.insert(notification.id) }
             }
         }
-        guard !sent.isEmpty else {
+        // (cm-128.23) Return early only when nothing at all goes back: no notification and no mark.
+        guard !sent.isEmpty || !takenMarks.isEmpty else {
             clearFocusedReadIndicators(forSurfaceKeys: flippedSurfaceKeys)
             return answers
         }
-        let stops = UnreadQueue.stops(in: working.map(\.notificationNavigationSnapshot))
-            .filter { stop in stop.memberIds.contains(where: sent.contains) }
+        // (cm-128.23) Step 3: the stops in the queue's own order, marks included, grouped through the real owning panel as the walk
+        // groups them; a stop goes back when it holds a notification sent back or one of the targets' marks.
+        let stops = UnreadQueue.stops(
+            in: working.map(\.notificationNavigationSnapshot),
+            marks: takenMarks,
+            groupingPanelId: owningPanelId
+        )
+        .filter { stop in stop.memberIds.contains(where: sent.contains) || stop.mark != nil }
         var stamps: [UUID: Date] = [:]
         for (index, stop) in stops.enumerated() {
             let place = now.addingTimeInterval(-Double(stops.count - 1 - index) / 1000)
-            for id in stop.memberIds { stamps[id] = place }
+            // (cm-128.23) Only what was sent: a stop kept for a taken mark can hold a remote tmux sibling's notification nobody sent.
+            for id in stop.memberIds where sent.contains(id) { stamps[id] = place }
+            if let mark = stop.mark { setPlace(of: mark, to: place) } // (cm-128.23) step 4
+        }
+        guard !sent.isEmpty else {
+            clearFocusedReadIndicators(forSurfaceKeys: flippedSurfaceKeys)
+            return answers
         }
         // Notifications the walk never opens (a click action) have no stop and no place to keep: they take `now`.
         for id in sent where stamps[id] == nil { stamps[id] = now }
@@ -2267,6 +2357,49 @@ final class TerminalNotificationStore: ObservableObject {
         clearFocusedReadIndicators(forSurfaceKeys: flippedSurfaceKeys) // (cm-128.13) after `notifications` is assigned
         unattendedNudges.cancel(notificationIDs: Set(stamps.keys))
         return answers
+    }
+
+    /// The real owning panel of a surface (cm-128.23), as the walk groups through it: a remote tmux pane's container.
+    private static func appOwningPanelId(_ tabId: UUID, _ surfaceId: UUID) -> UUID {
+        AppDelegate.shared?.owningPanelId(workspaceId: tabId, surfaceId: surfaceId) ?? surfaceId
+    }
+
+    /// The marks a Send to Back of `targets` moves (cm-128.23), and the marks that turn its menu item on (Tom, 2026-11-30, Q109
+    /// narrowed): a pane target's own mark or restored hint, and the workspace-level mark or hint whose representative panel is that
+    /// pane; a workspace target with no surface, its workspace's own mark or hint; a Dock target, its Dock mark.
+    private func unreadMarks(on targets: [UnreadQueueTarget]) -> [UnreadQueueMark] {
+        let owningPanelId: (UUID, UUID) -> UUID = { Self.appOwningPanelId($0, $1) }
+        return unreadMarks().filter { mark in
+            targets.contains { target in
+                if mark.isOnPane(target, owningPanelId: owningPanelId) {
+                    // A workspace target with no surface holds its workspace's own mark, not its panes'.
+                    if case .workspace(_, nil) = target, case .workspace(_, _?) = mark.target { return false }
+                    return true
+                }
+                // A pane holds the workspace-level mark it is the representative of.
+                guard case .workspace(let tabId, nil) = mark.target,
+                      case .workspace(let targetTabId, let surfaceId?) = target, targetTabId == tabId,
+                      let representative = queueWorkspace(forTabId: tabId)?.representativePanelIdForWorkspaceManualUnread() else {
+                    return false
+                }
+                return representative == surfaceId || representative == owningPanelId(tabId, surfaceId)
+            }
+        }
+    }
+
+    /// Moves one mark still present to Send to Back's stamp (cm-128.23): a pane's mark or restored hint in its workspace, a
+    /// workspace's own mark or restored hint, a Dock surface's mark. A mark the send dropped (a notification now carries the pane) is
+    /// gone and takes nothing.
+    private func setPlace(of mark: UnreadQueueMark, to place: Date) {
+        switch mark.target {
+        case .workspace(let tabId, let panelId?):
+            queueWorkspace(forTabId: tabId)?.setManualUnreadPlace(panelId: panelId, at: place)
+        case .workspace(let tabId, nil):
+            manualUnreadWorkspaceTimes[tabId]?.queuedAt = place
+            restoredUnreadWorkspaceTimes[tabId]?.queuedAt = place
+        case .windowDock(let dock):
+            windowDockUnreadTimes[dock]?.queuedAt = place
+        }
     }
 
     /// Mark as Unread that puts it back where it was (cm-128.13, Tom 2026-11-05 "two meanings"): every user entrance's one path.
@@ -2321,27 +2454,48 @@ final class TerminalNotificationStore: ObservableObject {
     func rowTargetsToSendBack(forWorkspaceIds workspaceIds: [UUID]) -> [UnreadQueueTarget] {
         var targets: [UnreadQueueTarget] = []
         var seen = Set<UnreadQueueTarget>()
+        let marks = unreadMarks() // (cm-128.23)
         for tabId in workspaceIds {
+            // (cm-128.23, Tom 2026-11-30, Q109 narrowed) Each pane holding an unread notification or his mark, and the workspace's own
+            // mark or hint as its no-surface target unless its representative pane is already a target, which carries it.
+            let rowMarks = marks.filter { if case .workspace(tabId, _) = $0.target { return true } else { return false } }
             let unread = notifications.filter { $0.tabId == tabId && !$0.isRead }
-            let sources = unread.isEmpty ? (latestNotification(forTabId: tabId).map { [$0] } ?? []) : unread
+            let sources = unread.isEmpty && rowMarks.isEmpty ? (latestNotification(forTabId: tabId).map { [$0] } ?? []) : unread
             for notification in sources {
                 let target = UnreadQueueTarget.workspace(tabId: tabId, surfaceId: notification.surfaceId ?? notification.panelId)
                 if seen.insert(target).inserted { targets.append(target) }
+            }
+            for mark in rowMarks where mark.target != .workspace(tabId: tabId, surfaceId: nil) {
+                if seen.insert(mark.target).inserted { targets.append(mark.target) }
+            }
+            if rowMarks.contains(where: { $0.target == .workspace(tabId: tabId, surfaceId: nil) }) {
+                let representative = queueWorkspace(forTabId: tabId)?.representativePanelIdForWorkspaceManualUnread()
+                if representative.map({ !seen.contains(.workspace(tabId: tabId, surfaceId: $0)) }) ?? true {
+                    let target = UnreadQueueTarget.workspace(tabId: tabId, surfaceId: nil)
+                    if seen.insert(target).inserted { targets.append(target) }
+                }
             }
         }
         return targets
     }
 
     /// Whether a row's Send to Back is on (cm-128.13, Tom grill Q109): any of the workspaces holds a notification,
-    /// unread or read. His own mark alone is neither.
+    /// unread or read, or (cm-128.23, Tom 2026-11-30) his mark: a pane's, the workspace's own, or a restored hint.
     func canSendToBack(forWorkspaceIds workspaceIds: [UUID]) -> Bool {
-        workspaceIds.contains { latestNotification(forTabId: $0) != nil }
+        if workspaceIds.contains(where: { latestNotification(forTabId: $0) != nil }) { return true }
+        let rows = Set(workspaceIds)
+        return unreadMarks().contains { mark in
+            guard case .workspace(let tabId, _) = mark.target else { return false }
+            return rows.contains(tabId)
+        }
     }
 
     /// Whether Send to Back is on for explicit targets (cm-128.13, Tom grill Q109): any target holds a notification, unread
-    /// or read, on its own pane (a Dock target: its Dock surface). His mark alone is neither. The tab menu's rule, per pane.
+    /// or read, on its own pane (a Dock target: its Dock surface), or (cm-128.23, Tom 2026-11-30) a mark that Send to Back would
+    /// move (`unreadMarks(on:)`). The tab menu's rule, per pane.
     func canSendToBack(_ targets: [UnreadQueueTarget]) -> Bool {
-        targets.contains { target in
+        if !unreadMarks(on: targets).isEmpty { return true }
+        return targets.contains { target in
             switch target {
             case .windowDock(let dockTarget):
                 return notifications.contains { $0.matches(tabId: dockTarget.windowId, surfaceId: dockTarget.surfaceId) }

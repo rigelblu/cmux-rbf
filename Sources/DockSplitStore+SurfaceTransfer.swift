@@ -1,6 +1,7 @@
 import AppKit
 import Bonsplit
 import CMUXAgentLaunch
+import CmuxNotifications
 import CmuxTerminal
 import CmuxTerminalCore
 import CmuxWorkspaces
@@ -90,6 +91,10 @@ extension DockSplitStore {
                 surfaceId: panelId
             ) == true
             : manualUnreadPanelIds.contains(panelId)
+        // (cm-128.23) Read beside the flag, before anything below can drop the mark.
+        let manualUnreadTimes = scope == .global && wasManuallyUnread
+            ? notificationStore?.windowDockUnreadTimes[WindowDockUnreadTarget(windowId: workspaceId, surfaceId: panelId)]
+            : nil
         let restoredAgentObservation = SharedLiveAgentIndex.shared.index?.entry(
             workspaceId: preservedTransfer?.sessionRestoreWorkspaceId ?? workspaceId,
             panelId: panelId
@@ -308,6 +313,7 @@ extension DockSplitStore {
             customTitle: titleMetadata.customTitle,
             customTitleSource: titleMetadata.customTitleSource,
             manuallyUnread: wasManuallyUnread,
+            manualUnreadTimes: manualUnreadTimes, // (cm-128.23)
             restoredUnreadIndicator: preservedTransfer?.restoredUnreadIndicator,
             promptState: preservedTransfer?.promptState,
             programStatusStore: preservedTransfer?.programStatusStore,
@@ -420,7 +426,8 @@ extension DockSplitStore {
         bindSurface(newTabId, toPanelId: detached.panelId)
         adoptManualUnreadState(
             detached.manuallyUnread,
-            panelId: detached.panelId
+            panelId: detached.panelId,
+            times: detached.manualUnreadTimes // (cm-128.23)
         )
         if let browser = panel as? BrowserPanel {
             configureBrowserPanel(browser)
@@ -523,7 +530,8 @@ extension DockSplitStore {
         bindDetachedPanelToDock(panel)
         adoptManualUnreadState(
             detached.manuallyUnread,
-            panelId: detached.panelId
+            panelId: detached.panelId,
+            times: detached.manualUnreadTimes // (cm-128.23)
         )
         if let browser = panel as? BrowserPanel {
             configureBrowserPanel(browser)

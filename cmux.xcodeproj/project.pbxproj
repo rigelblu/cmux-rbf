@@ -3697,6 +3697,7 @@
 		A6AC71020000000000000001 /* SidebarAgentActivityIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AC71030000000000000001 /* SidebarAgentActivityIndicator.swift */; };
 		A6AC71040000000000000001 /* SidebarAgentActivitySummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AC71050000000000000001 /* SidebarAgentActivitySummary.swift */; };
 		C12806B2889C20EDE96923B2 /* SidebarAgentMarkTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12806E33BB7EF0AF2BEAF32 /* SidebarAgentMarkTooltip.swift */; };
+		1C5F57EC31334ACB9FD8692C /* UnreadMarkLaunchStamps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 980508A060D910245E621979 /* UnreadMarkLaunchStamps.swift */; };
 		5E06953565FACBECFE5829C4 /* UnreadQueueCacheOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C554EBA902EBE0B9E999B88 /* UnreadQueueCacheOrder.swift */; };
 		CB2A4EE396744A5CCE3BBCAF /* SidebarAgentCacheMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = F79CCEB151483A3B9A387F93 /* SidebarAgentCacheMark.swift */; };
 		CF339B68685EE5EC5921E62A /* AgentCacheClockFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6738056EB3D8FF8806E4983C /* AgentCacheClockFeed.swift */; };
@@ -5184,6 +5185,7 @@
 		35C8184D943D09E2A0EA7099 /* SidebarAgentCacheMarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B1263E6DE4E5B983027D64 /* SidebarAgentCacheMarkTests.swift */; };
 		C65023ED467720B2AB197D56 /* AgentCacheClockCenterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */; };
 		453210C2AE73C3CD62B6632C /* UnreadQueueCacheOrderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE8BD59E9080B63939F93710 /* UnreadQueueCacheOrderTests.swift */; };
+		A4E21ABC0E5479A500943DEA /* UnreadQueueMarkPlaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */; };
 
 
 
@@ -8768,6 +8770,7 @@
 		A6AC71030000000000000001 /* SidebarAgentActivityIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sidebar/SidebarAgentActivityIndicator.swift; sourceTree = "<group>"; };
 		A6AC71050000000000000001 /* SidebarAgentActivitySummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarAgentActivitySummary.swift; sourceTree = "<group>"; };
 		C12806E33BB7EF0AF2BEAF32 /* SidebarAgentMarkTooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarAgentMarkTooltip.swift; sourceTree = "<group>"; };
+		980508A060D910245E621979 /* UnreadMarkLaunchStamps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnreadMarkLaunchStamps.swift; sourceTree = "<group>"; };
 		4C554EBA902EBE0B9E999B88 /* UnreadQueueCacheOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UnreadQueueCacheOrder.swift"; sourceTree = "<group>"; };
 		F79CCEB151483A3B9A387F93 /* SidebarAgentCacheMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarAgentCacheMark.swift; sourceTree = "<group>"; };
 		6738056EB3D8FF8806E4983C /* AgentCacheClockFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCacheClockFeed.swift; sourceTree = "<group>"; };
@@ -10242,6 +10245,7 @@
 		52B1263E6DE4E5B983027D64 /* SidebarAgentCacheMarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SidebarAgentCacheMarkTests.swift"; sourceTree = "<group>"; };
 		4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentCacheClockCenterTests.swift"; sourceTree = "<group>"; };
 		FE8BD59E9080B63939F93710 /* UnreadQueueCacheOrderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UnreadQueueCacheOrderTests.swift"; sourceTree = "<group>"; };
+		A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UnreadQueueMarkPlaceTests.swift"; sourceTree = "<group>"; };
 
 
 
@@ -13642,6 +13646,7 @@
 				D4D9700C7689786CCDB82CAE /* TerminalController+AgentMessageClaim.swift */,
 				17A22999A4C0E113B255C2E7 /* NotificationsPopoverView.swift */,
 				067ED4C318664E11B67921F3 /* AppDelegate+NotificationsPopoverDigits.swift */,
+				980508A060D910245E621979 /* UnreadMarkLaunchStamps.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -15524,6 +15529,7 @@
 				52B1263E6DE4E5B983027D64 /* SidebarAgentCacheMarkTests.swift */,
 				4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */,
 				FE8BD59E9080B63939F93710 /* UnreadQueueCacheOrderTests.swift */,
+				A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -18292,6 +18298,7 @@
 				A6AC71020000000000000001 /* SidebarAgentActivityIndicator.swift in Sources */,
 				A6AC71040000000000000001 /* SidebarAgentActivitySummary.swift in Sources */,
 				C12806B2889C20EDE96923B2 /* SidebarAgentMarkTooltip.swift in Sources */,
+				1C5F57EC31334ACB9FD8692C /* UnreadMarkLaunchStamps.swift in Sources */,
 				5E06953565FACBECFE5829C4 /* UnreadQueueCacheOrder.swift in Sources */,
 				CB2A4EE396744A5CCE3BBCAF /* SidebarAgentCacheMark.swift in Sources */,
 				CF339B68685EE5EC5921E62A /* AgentCacheClockFeed.swift in Sources */,
@@ -21173,6 +21180,7 @@
 				0C8A1FB23FA2673EDA2BE6A4 /* UITestFixtureTeamsAuthClientTests.swift in Sources */,
 				CF67431916D254CC833A68CB /* UITestSocketCommandScriptTests.swift in Sources */,
 				453210C2AE73C3CD62B6632C /* UnreadQueueCacheOrderTests.swift in Sources */,
+				A4E21ABC0E5479A500943DEA /* UnreadQueueMarkPlaceTests.swift in Sources */,
 				F2000000A1B2C3D4E5F60718 /* UpdatePillReleaseVisibilityTests.swift in Sources */,
 				9E333A705D5EA232771DA203 /* UpgradeAnalyticsTests.swift in Sources */,
 				A36C009DF2E44501AA774136 /* VaultCheckpointForkTests.swift in Sources */,

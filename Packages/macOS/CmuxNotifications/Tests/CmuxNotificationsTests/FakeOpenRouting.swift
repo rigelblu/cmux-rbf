@@ -11,6 +11,8 @@ final class FakeOpenRouting: NotificationOpenRouting {
     var titles: [UUID: String] = [:]
     /// Called with every routed open's (tab, surface), so a test can move focus the way a real open does.
     var onRoutedOpen: ((UUID, UUID?) -> Void)?
+    /// Called with every successful routed open's notification id, so a test can read it as the app's open does (cm-128.23).
+    var onRoutedNotification: ((UUID?) -> Void)?
     private(set) var log: [String] = []
     private(set) var receivedRowSpaceRevisions: [UInt64?] = []
     private(set) var routedRetargetingValues: [Bool] = []
@@ -27,7 +29,7 @@ final class FakeOpenRouting: NotificationOpenRouting {
     ) -> Bool {
         receivedRowSpaceRevisions.append(scrollRowSpaceRevision)
         routedRetargetingValues.append(retargetsToLiveSurfaceOwner)
-        if routedSucceeds { onRoutedOpen?(tabId, surfaceId) }
+        if routedSucceeds { onRoutedOpen?(tabId, surfaceId); onRoutedNotification?(notificationId) }
         log.append("routed(tab=\(short(tabId)),surf=\(short(surfaceId))\(panel(panelId)),notif=\(short(notificationId)),row=\(row(scrollRow)),total=\(row(scrollTotalRows)))")
         return routedSucceeds
     }

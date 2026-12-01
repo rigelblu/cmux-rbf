@@ -104,12 +104,19 @@ public final class NotificationNavigationCoordinator: NotificationDeliveryTermin
 
     /// Told once per unread walk how many stops go first and how many there are (`cm-128.22`), so the app can log the order a press
     /// walked. The package has no logger of its own.
-    public var queueObserver: ((_ goingFirst: Int, _ stops: Int) -> Void)?
+    public var queueObserver: ((_ goingFirst: Int, _ stops: Int, _ marksOnly: Int) -> Void)?
+
+    /// What one open of the walk opened (`cm-128.23`): a stop with a notification, or a stop holding only a pane mark, a Dock mark or
+    /// a workspace-level mark.
+    public enum OpenedStopKind: String, Sendable { case news, mark, dock, workspace }
+
+    /// Told at each open of the walk what kind of stop it opened and the stop's place (`cm-128.23`), so the app can log it.
+    public var openObserver: ((_ kind: OpenedStopKind, _ place: Date) -> Void)?
 
     // MARK: Jump
 
-    /// The queue (cm-128.11): ``UnreadQueue/stops(in:excludingPane:owningPanelId:goesFirst:)`` (cm-128.13, F2), whose grouping the
-    /// store's Send to Back shares; Send to Back names no stop to go first.
+    /// The queue (cm-128.11): ``UnreadQueue/stops(in:marks:excludingPane:owningPanelId:groupingPanelId:goesFirst:)`` (cm-128.13, F2;
+    /// cm-128.23, the marks), whose grouping the store's Send to Back shares; Send to Back names no stop to go first.
     private func unreadQueue(excludingPane excludedPane: UnreadQueueTarget?, mapsExclusionThroughOwningPanel: Bool) -> [UnreadQueueStop] {
         // (cm-128.13, step 4b R1 and step 7 R3) Only the exclusion the app derives for a put-back notification on the pane he's on maps
         // through the owning panel. ⌘⌃U's sent-back pane stays as `.11` had it: the store's Send to Back matches without the map, so a
@@ -117,25 +124,24 @@ public final class NotificationNavigationCoordinator: NotificationDeliveryTermin
         let targeting = unreadTargeting
         return UnreadQueue.stops(
             in: store.orderedNotifications,
+            marks: store.unreadMarks.filter { !isWorkspaceMarkOfExcludedPane($0, excludedPane) }, // (cm-128.23)
             excludingPane: excludedPane,
             owningPanelId: mapsExclusionThroughOwningPanel
                 ? { targeting.owningPanelId(workspaceId: $0, surfaceId: $1) }
                 : { _, surfaceId in surfaceId },
+            groupingPanelId: { targeting.owningPanelId(workspaceId: $0, surfaceId: $1) }, // (cm-128.23) on every walk
             goesFirst: { targeting.cacheWarnsFirst($0) } // (cm-128.22)
         )
     }
 
-    /// Opens the pane that has been unread longest, returning the opened notification's id, or `nil`
+    /// Opens the stop that joined the unread queue first, returning the opened notification's id, or `nil`
     /// when nothing could be opened or a mark or restart summary opened instead (cm-128.11).
     ///
-    /// Order: the queue of panes with unread news, the panes the app names first (`cm-128.22`) before the rest, each part oldest
-    /// first; then Dock-surface marks in the
-    /// order the store lists them (oldest first); then workspace marks, as before. When the next stop
-    /// is the pane he's on, the press reads it and goes to the one after; with nothing else, it
-    /// reads it and stays. `excludedPane` is the pane ⌘⌃U just sent back: its notifications and
-    /// mark are skipped and never read. `openRestartSummary` is asked at each stop that doesn't go first with that stop's
-    /// `queuedAt` (`nil` when no news stop is left): when an unread summary is as old, it opens it
-    /// and the walk ends.
+    /// Order (cm-128.23): one line of stops, news and his marks alike, the stops the app names first (`cm-128.22`) before the rest,
+    /// each part by place. When the next stop is the pane he's on, the press reads it and goes to the one after; with nothing else,
+    /// it reads it and stays. `excludedPane` is the pane ⌘⌃U just sent back: its notifications and mark are skipped and never read.
+    /// `openRestartSummary` is asked at each stop that doesn't go first with that stop's `queuedAt` (`nil` when no stop is left):
+    /// when an unread summary is as old, it opens it and the walk ends.
     @discardableResult
     public func jumpToOldestUnread(
         excludingPane excludedPane: UnreadQueueTarget? = nil,
@@ -144,36 +150,90 @@ public final class NotificationNavigationCoordinator: NotificationDeliveryTermin
     ) -> UUID? {
         var staying: UUID?
         let stops = unreadQueue(excludingPane: excludedPane, mapsExclusionThroughOwningPanel: mapsExclusionThroughOwningPanel)
-        queueObserver?(stops.filter(\.goesFirst).count, stops.count) // (cm-128.22)
+        queueObserver?(stops.filter(\.goesFirst).count, stops.count, stops.filter { $0.newest == nil }.count) // (cm-128.22, cm-128.23)
         for stop in stops {
             // (cm-128.22) A summary older than a pane that goes first would open ahead of it, so such a stop isn't held for one.
             if !stop.goesFirst, openRestartSummary?(stop.queuedAt) == true { return nil }
             // Asked before the open: opening moves focus, and the pane he lands on is not the one he was on.
             let hesHere = isFrontmostFocusedPane(stop.target)
-            guard openNotification(stop.newest) else { continue }
+            guard open(stop) else { continue }
             if hesHere {
                 // He is already here: opening it read the pane. Go on to the next stop.
-                staying = staying ?? stop.newest.id
+                staying = staying ?? stop.newest?.id
                 continue
             }
-            return stop.newest.id
+            return stop.newest?.id
         }
         if openRestartSummary?(nil) == true { return nil }
-        if openOldestWindowDockUnread(excludingPane: excludedPane) { return nil }
-        if openOldestWorkspaceUnread(excludingPane: excludedPane) { return nil }
         // Nothing else opened: he is on the only stop left, and the press has read it.
         return staying
     }
 
-    /// Workspaces whose mark belongs to the excluded pane (cm-128.11): the whole workspace when the
-    /// target names no pane, else the workspace when its preferred panel is the excluded pane.
-    private func excludedWorkspaceMarks(_ excludedPane: UnreadQueueTarget?) -> Set<UUID> {
-        guard case .workspace(let tabId, let surfaceId)? = excludedPane else { return [] }
-        guard let surfaceId else { return [tabId] }
-        // (cm-128.11) The preferred panel may be the container of the excluded surface (a remote tmux pane).
-        guard let preferred = unreadTargeting.preferredUnreadPanelIdForJump(workspaceId: tabId) else { return [] }
-        let owner = unreadTargeting.owningPanelId(workspaceId: tabId, surfaceId: surfaceId)
-        return preferred == surfaceId || preferred == owner ? [tabId] : []
+    /// Opens one stop and reads it, that stop only (cm-128.23): a stop with a notification opens its newest one and then reads its
+    /// mark; a stop with only a mark opens the mark by its kind and reads it.
+    private func open(_ stop: UnreadQueueStop) -> Bool {
+        if let newest = stop.newest {
+            guard openNotification(newest) else { return false }
+            openObserver?(.news, stop.queuedAt)
+            if let mark = stop.mark { read(mark) }
+            return true
+        }
+        guard let mark = stop.mark else { return false }
+        switch mark.target {
+        case .windowDock(let dock):
+            guard openRouting.openWindowDockUnread(dock) else { return false }
+            signalDidFocusForJumpUnread(tabId: dock.windowId, surfaceId: dock.surfaceId)
+            openObserver?(.dock, stop.queuedAt)
+        case .workspace(let workspaceId, let markPanelId):
+            let panelId = markPanelId ?? unreadTargeting.representativePanelIdForWorkspaceManualUnread(workspaceId: workspaceId)
+            guard openWorkspace(workspaceId, panelId: panelId) else { return false }
+            signalDidFocusForJumpUnread(tabId: workspaceId, surfaceId: panelId)
+            if let panelId, unreadTargeting.shouldTriggerManualUnreadJumpFlash(workspaceId: workspaceId, panelId: panelId) {
+                unreadTargeting.triggerUnreadIndicatorDismissFlash(workspaceId: workspaceId, panelId: panelId)
+            }
+            openObserver?(markPanelId == nil ? .workspace : .mark, stop.queuedAt)
+        }
+        read(mark)
+        return true
+    }
+
+    /// Reads one mark (cm-128.23): a pane's mark through the pane's read, a workspace's own mark through the narrow read that leaves
+    /// its panes' marks and notifications, a Dock surface's mark through the store.
+    private func read(_ mark: UnreadQueueMark) {
+        switch mark.target {
+        case .windowDock(let dock):
+            store.clearWindowDockUnread(dock)
+        case .workspace(let workspaceId, let panelId?):
+            unreadTargeting.clearUnreadAfterJump(workspaceId: workspaceId, panelId: panelId)
+        case .workspace(let workspaceId, nil):
+            unreadTargeting.clearWorkspaceMarkAfterJump(workspaceId: workspaceId)
+        }
+    }
+
+    /// Focuses a workspace's panel for a mark in the window that lists the workspace, else through the active window: the window
+    /// registry lags the active tab manager during early startup and VM timing (`.11`'s fallback, kept).
+    private func openWorkspace(_ workspaceId: UUID, panelId: UUID?) -> Bool {
+        if let window = windows.orderedTargetsForUnreadJump.first(where: { $0.workspaceIds.contains(workspaceId) }) {
+            return openRouting.openInWindow(
+                windowId: window.windowId, tabId: workspaceId, surfaceId: panelId, panelId: nil,
+                notificationId: nil, scrollRow: nil, scrollTotalRows: nil, scrollRowSpaceRevision: nil
+            )
+        }
+        guard windows.activeWorkspaceIdsForUnreadJump.contains(workspaceId) else { return false }
+        return openRouting.openInActiveWindowFallback(
+            tabId: workspaceId, surfaceId: panelId, panelId: nil,
+            notificationId: nil, scrollRow: nil, scrollTotalRows: nil, scrollRowSpaceRevision: nil
+        )
+    }
+
+    /// Whether `mark` is a workspace-level mark that belongs to the excluded pane (cm-128.23): its representative panel is that pane,
+    /// or the container of that pane's surface. A pane mark leaves with its pane inside ``UnreadQueue``.
+    private func isWorkspaceMarkOfExcludedPane(_ mark: UnreadQueueMark, _ excludedPane: UnreadQueueTarget?) -> Bool {
+        guard case .workspace(let tabId, nil) = mark.target,
+              case .workspace(let excludedTabId, let excludedSurfaceId?)? = excludedPane, excludedTabId == tabId,
+              let representative = unreadTargeting.representativePanelIdForWorkspaceManualUnread(workspaceId: tabId) else { return false }
+        return representative == excludedSurfaceId
+            || representative == unreadTargeting.owningPanelId(workspaceId: tabId, surfaceId: excludedSurfaceId)
     }
 
     /// Whether `target` is the pane he's on (cm-128.11). One side at a time is mapped to its owning panel,
@@ -194,105 +254,6 @@ public final class NotificationNavigationCoordinator: NotificationDeliveryTermin
         default:
             return false
         }
-    }
-
-    /// Opens the oldest Dock-surface mark; a mark on the Dock surface he's on is cleared and passed (cm-128.11).
-    private func openOldestWindowDockUnread(excludingPane excludedPane: UnreadQueueTarget?) -> Bool {
-        for target in store.windowDockUnreadTargets
-        where excludedPane != .windowDock(target) {
-            let hesHere = isFrontmostFocusedPane(.windowDock(target))
-            guard openRouting.openWindowDockUnread(target) else { continue }
-            signalDidFocusForJumpUnread(
-                tabId: target.windowId,
-                surfaceId: target.surfaceId
-            )
-            store.clearWindowDockUnread(target)
-            if hesHere {
-                // His own Dock surface's mark: cleared; the press goes to the next mark.
-                continue
-            }
-            return true
-        }
-        return false
-    }
-
-    private func openOldestWorkspaceUnread(excludingPane excludedPane: UnreadQueueTarget?) -> Bool {
-        var unreadWorkspaceIds = store.workspaceUnreadIndicatorIds
-        unreadWorkspaceIds.subtract(excludedWorkspaceMarks(excludedPane))
-        guard !unreadWorkspaceIds.isEmpty else { return false }
-
-        // (cm-128.11) A mark on the pane he's on is cleared and passed: the press goes to the next mark.
-        var passedOwnMarks = Set<UUID>()
-        for target in windows.orderedTargetsForUnreadJump {
-            for workspaceId in target.workspaceIds where unreadWorkspaceIds.contains(workspaceId) {
-                switch openWorkspaceUnread(workspaceId: workspaceId, in: target) {
-                case .stopped: return true
-                case .passedOwnPane: passedOwnMarks.insert(workspaceId)
-                case .failed: break
-                }
-            }
-        }
-        unreadWorkspaceIds.subtract(passedOwnMarks)
-
-        // The legacy fallback used the active tab manager's first unread
-        // workspace, which is NOT necessarily in the window-context registry:
-        // during early startup / VM timing the registry lags behind model init,
-        // so `orderedTargetsForUnreadJump` can be empty while the active manager
-        // already owns the unread workspace. Resolve it from the active manager
-        // directly, mirroring the legacy `self.tabManager.tabs.first(where:)`.
-        guard let workspaceId = windows.activeWorkspaceIdsForUnreadJump
-            .first(where: { unreadWorkspaceIds.contains($0) }) else {
-            return false
-        }
-        let panelId = unreadTargeting.preferredUnreadPanelIdForJump(workspaceId: workspaceId)
-        let didOpen = openRouting.openInActiveWindowFallback(
-            tabId: workspaceId,
-            surfaceId: panelId,
-            panelId: nil,
-            notificationId: nil,
-            scrollRow: nil,
-            scrollTotalRows: nil,
-            scrollRowSpaceRevision: nil
-        )
-        if didOpen {
-            signalDidFocusForJumpUnread(tabId: workspaceId, surfaceId: panelId)
-            clearWorkspaceUnreadAfterJump(workspaceId: workspaceId, panelId: panelId)
-        }
-        return didOpen
-    }
-
-    /// How a workspace-mark stop ended (cm-128.11).
-    private enum WorkspaceMarkOutcome { case stopped, passedOwnPane, failed }
-
-    /// Opens one workspace mark; reports whether it was the pane he's on, which the walk passes (cm-128.11).
-    private func openWorkspaceUnread(workspaceId: UUID, in target: MainWindowTarget) -> WorkspaceMarkOutcome {
-        let panelId = unreadTargeting.preferredUnreadPanelIdForJump(workspaceId: workspaceId)
-        let hesHere = panelId.map { isFrontmostFocusedPane(.workspace(tabId: workspaceId, surfaceId: $0)) } ?? false
-        let didOpen = openRouting.openInWindow(
-            windowId: target.windowId,
-            tabId: workspaceId,
-            surfaceId: panelId,
-            panelId: nil,
-            notificationId: nil,
-            scrollRow: nil,
-            scrollTotalRows: nil,
-            scrollRowSpaceRevision: nil
-        )
-        if didOpen {
-            signalDidFocusForJumpUnread(tabId: workspaceId, surfaceId: panelId)
-            clearWorkspaceUnreadAfterJump(workspaceId: workspaceId, panelId: panelId)
-        }
-        guard didOpen else { return .failed }
-        if hesHere { return .passedOwnPane }
-        return .stopped
-    }
-
-    private func clearWorkspaceUnreadAfterJump(workspaceId: UUID, panelId: UUID?) {
-        if let panelId,
-           unreadTargeting.shouldTriggerManualUnreadJumpFlash(workspaceId: workspaceId, panelId: panelId) {
-            unreadTargeting.triggerUnreadIndicatorDismissFlash(workspaceId: workspaceId, panelId: panelId)
-        }
-        unreadTargeting.clearUnreadAfterJump(workspaceId: workspaceId, panelId: panelId)
     }
 
     // MARK: Open

@@ -1,5 +1,6 @@
 import CmuxFoundation
 import Foundation
+import CmuxNotifications
 import Testing
 import CmuxControlSocket
 import CmuxWorkspaces
@@ -1483,6 +1484,47 @@ struct DockSessionPersistenceTests {
             #expect(restoredSnapshot.panels.first {
                 $0.id == restoredPanelID
             }?.isManuallyUnread == true)
+        }
+    }
+
+    @Test("cm-128.23: a window Dock mark's two times survive a session snapshot and restore, so a sent-back mark stays sent back")
+    @MainActor
+    func windowDockMarkTimesSurviveSessionRestore() async throws {
+        try await AppContextSerialGate.withExclusiveAppContext {
+            let previousAppDelegate = AppDelegate.shared
+            let appDelegate = AppDelegate()
+            let notificationStore = TerminalNotificationStore.shared
+            let sourceWindowID = UUID()
+            let restoredWindowID = UUID()
+            let sourceDock = DockSplitStore(workspaceId: sourceWindowID, scope: .global, baseDirectoryProvider: { nil })
+            let restoredDock = DockSplitStore(workspaceId: restoredWindowID, scope: .global, baseDirectoryProvider: { nil })
+            sourceDock.notificationStore = notificationStore
+            restoredDock.notificationStore = notificationStore
+            AppDelegate.shared = appDelegate
+            defer {
+                sourceDock.closeAllPanels()
+                restoredDock.closeAllPanels()
+                notificationStore.markRead(forTabId: sourceWindowID)
+                notificationStore.markRead(forTabId: restoredWindowID)
+                AppDelegate.shared = previousAppDelegate
+            }
+            let sourcePane = try #require(sourceDock.bonsplitController.allPaneIds.first)
+            let sourcePanelID = try #require(sourceDock.newSurface(kind: .terminal, inPane: sourcePane, focus: false))
+            let sent = UnreadMarkTimes(markedAt: Date(timeIntervalSince1970: 600.123), queuedAt: Date(timeIntervalSince1970: 900.456))
+            notificationStore.markWindowDockSurfaceUnread(windowId: sourceWindowID, surfaceId: sourcePanelID, at: sent)
+
+            let snapshot = sourceDock.sessionSnapshot(includeScrollback: false)
+            let persisted = try #require(snapshot.panels.first { $0.id == sourcePanelID })
+            #expect(persisted.manualUnreadMarkedAt == sent.savedMarkedAt, "the Dock mark's marked time was not saved")
+            #expect(persisted.manualUnreadQueuedAt == sent.savedQueuedAt, "the Dock mark's place was not saved")
+
+            let restoredPanelID = try #require(restoredDock.restoreSessionSnapshot(snapshot)[sourcePanelID])
+            let restored = try #require(notificationStore.windowDockUnreadTimes[
+                WindowDockUnreadTarget(windowId: restoredWindowID, surfaceId: restoredPanelID)
+            ], "the Dock mark did not come back")
+            #expect(abs(restored.markedAt.timeIntervalSince(sent.markedAt)) < 0.000_5)
+            #expect(abs(restored.queuedAt.timeIntervalSince(sent.queuedAt)) < 0.000_5)
+            #expect(restored.queuedAt > restored.markedAt, "the Dock mark sent back before the quit came back not sent back")
         }
     }
 

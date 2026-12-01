@@ -87816,121 +87816,121 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usage: cmux jump-to-unread\n\nFocus the unread pane that has waited longest, or first one whose Claude agent is about to go cold, matching the Notifications page action.\n\nFlags:\n  --json                Print JSON\n  --id-format <mode>    refs, uuids, or both"
+            "value": "Usage: cmux jump-to-unread\n\nFocus the unread pane that joined the queue first, whether it holds a notification or only your mark. A pane whose Claude agent is about to go cold comes first, unless you sent it to the back. Matches the Notifications page action.\n\nFlags:\n  --json                Print JSON\n  --id-format <mode>    refs, uuids, or both"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usage: cmux jump-to-unread\n\n通知ページの操作と同じく、最も長く待っている未読のペイン、または Claude エージェントのキャッシュがまもなく冷める未読のペインを先に、フォーカスします。\n\nFlags:\n  --json                JSON を出力\n  --id-format <mode>    refs、uuids、both のいずれか"
+            "value": "Usage: cmux jump-to-unread\n\n通知があるか、自分で未読にしただけかにかかわらず、未読キューに最初に入ったペインにフォーカスします。Claude エージェントのキャッシュがまもなく冷めるペインは、未読キューの最後に送っていない限り先になります。通知ページの操作と同じです。\n\nFlags:\n  --json                JSON を出力\n  --id-format <mode>    refs、uuids、both のいずれか"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用法： cmux jump-to-unread\n\n聚焦等待时间最长的未读窗格，或其 Claude 智能体的缓存即将变冷的未读窗格（优先），与通知页面上的操作一致。\n\n标志:\n  --json                输出 JSON\n  --id-format <mode>    refs、uuids 或 both"
+            "value": "用法： cmux jump-to-unread\n\n聚焦最先进入队列的未读窗格，无论它有通知，还是只是你标记为未读。其 Claude 智能体的缓存即将变冷的窗格优先，除非你已将其移到未读队列末尾。与通知页面上的操作一致。\n\n标志:\n  --json                输出 JSON\n  --id-format <mode>    refs、uuids 或 both"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verwendung: cmux jump-to-unread\n\nFokussiert den ungelesenen Bereich, der am längsten wartet, oder zuerst einen, dessen Claude-Agent bald kalt wird, entsprechend der Aktion auf der Benachrichtigungsseite.\n\nFlags:\n  --json                JSON ausgeben\n  --id-format <mode>    refs, uuids oder beides"
+            "value": "Verwendung: cmux jump-to-unread\n\nFokussiert den ungelesenen Bereich, der der Warteschlange zuerst beigetreten ist, egal ob er eine Benachrichtigung enthält oder nur von dir als ungelesen markiert wurde. Ein Bereich, dessen Claude-Agent bald kalt wird, kommt zuerst, außer du hast ihn ans Ende der ungelesenen Warteschlange geschickt. Entspricht der Aktion auf der Benachrichtigungsseite.\n\nFlags:\n  --json                JSON ausgeben\n  --id-format <mode>    refs, uuids oder beides"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Utilisation : cmux jump-to-unread\n\nCible le volet non lu qui attend depuis le plus longtemps, ou d'abord celui dont l'agent Claude est sur le point de refroidir, correspondant à l'action de la page Notifications.\n\nOptions :\n  --json                Affiche le JSON\n  --id-format <mode>    refs, uuids ou both"
+            "value": "Utilisation : cmux jump-to-unread\n\nCible le volet non lu entré le premier dans la file, qu'il contienne une notification ou que vous l'ayez seulement marqué comme non lu. Un volet dont l'agent Claude est sur le point de refroidir passe en premier, sauf si vous l'avez envoyé au bout de la file des non lus. Correspond à l'action de la page Notifications.\n\nOptions :\n  --json                Affiche le JSON\n  --id-format <mode>    refs, uuids ou both"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الاستخدام: cmux jump-to-unread\n\nالتركيز على اللوح غير المقروء الذي ينتظر منذ أطول وقت، أو أولاً على اللوح الذي توشك ذاكرة التخزين المؤقت لوكيل Claude فيه أن تبرد، بمطابقة إجراء صفحة الإشعارات.\n\nالخيارات:\n  --json                طباعة بتنسيق JSON\n  --id-format <mode>    refs، أو uuids، أو كلاهما"
+            "value": "الاستخدام: cmux jump-to-unread\n\nالتركيز على اللوح غير المقروء الذي انضم إلى القائمة أولاً، سواء احتوى على إشعار أو كنت قد وضعت عليه علامة كغير مقروء فقط. يأتي أولاً اللوح الذي توشك ذاكرة التخزين المؤقت لوكيل Claude فيه أن تبرد، ما لم ترسله إلى آخر قائمة غير المقروء. يطابق إجراء صفحة الإشعارات.\n\nالخيارات:\n  --json                طباعة بتنسيق JSON\n  --id-format <mode>    refs، أو uuids، أو كلاهما"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uso: cmux jump-to-unread\n\nEnfoca el panel no leído que lleva más tiempo esperando, o primero uno cuyo agente Claude está a punto de enfriarse, coincidiendo con la acción de la página de Notificaciones.\n\nOpciones:\n  --json                Muestra JSON\n  --id-format <mode>    refs, uuids o ambos"
+            "value": "Uso: cmux jump-to-unread\n\nEnfoca el panel no leído que entró primero en la cola, tanto si tiene una notificación como si solo lo marcaste como no leído. Un panel cuyo agente Claude está a punto de enfriarse va primero, salvo que lo hayas enviado al final de la cola de no leídos. Coincide con la acción de la página de Notificaciones.\n\nOpciones:\n  --json                Muestra JSON\n  --id-format <mode>    refs, uuids o ambos"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "用法： cmux jump-to-unread\n\n聚焦等待最久的未讀窗格，或優先聚焦其 Claude 代理的快取即將變冷的窗格，與「通知」頁面的操作相符。\n\n旗標：\n  --json                列印 JSON\n  --id-format <mode>    refs、uuids 或兩者皆是"
+            "value": "用法： cmux jump-to-unread\n\n聚焦最先進入佇列的未讀窗格，無論它有通知，或只是你標記為未讀。其 Claude 代理的快取即將變冷的窗格優先，除非你已將其移到未讀佇列末尾。與「通知」頁面的操作相符。\n\n旗標：\n  --json                列印 JSON\n  --id-format <mode>    refs、uuids 或兩者皆是"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "사용법: cmux jump-to-unread\n\n알림 페이지의 동작 방식과 동일하게 가장 오래 기다린 읽지 않은 패널, 또는 Claude 에이전트의 캐시가 곧 식을 패널을 먼저 포커스합니다.\n\n플래그:\n  --json                JSON 출력\n  --id-format <mode>    refs, uuids 또는 둘 다"
+            "value": "사용법: cmux jump-to-unread\n\n알림이 있든 직접 읽지 않음으로 표시만 했든, 대기열에 가장 먼저 들어온 읽지 않은 패널을 포커스합니다. Claude 에이전트의 캐시가 곧 식을 패널은 읽지 않음 대기열의 맨 뒤로 보내지 않았다면 먼저 옵니다. 알림 페이지의 동작과 동일합니다.\n\n플래그:\n  --json                JSON 출력\n  --id-format <mode>    refs, uuids 또는 둘 다"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Upotreba: cmux jump-to-unread\n\nFokusira nepročitani panel koji najduže čeka, ili prvo onaj čiji će se Claude agent uskoro ohladiti, kao radnja na stranici obavještenja.\n\nZastavice:\n  --json                Ispiši JSON\n  --id-format <mode>    refs, uuids ili oba"
+            "value": "Upotreba: cmux jump-to-unread\n\nFokusira nepročitani panel koji je prvi ušao u red, bez obzira sadrži li obavještenje ili je samo označen kao nepročitan. Panel čiji će se Claude agent uskoro ohladiti ide prvi, osim ako ga niste poslali na kraj reda nepročitanih. Odgovara radnji na stranici obavještenja.\n\nZastavice:\n  --json                Ispiši JSON\n  --id-format <mode>    refs, uuids ili oba"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brug: cmux jump-to-unread\n\nFokuserer på det ulæste panel, der har ventet længst, eller først et, hvis Claude-agent snart bliver kold, ligesom handlingen på siden Notifikationer.\n\nFlag:\n  --json                Udskriv JSON\n  --id-format <mode>    refs, uuids eller begge"
+            "value": "Brug: cmux jump-to-unread\n\nFokuserer på det ulæste panel, der kom først ind i køen, uanset om det har en notifikation eller blot er markeret som ulæst af dig. Et panel, hvis Claude-agent snart bliver kold, kommer først, medmindre du har sendt det bagerst i køen af ulæste. Ligesom handlingen på siden Notifikationer.\n\nFlag:\n  --json                Udskriv JSON\n  --id-format <mode>    refs, uuids eller begge"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uso: cmux jump-to-unread\n\nPorta il focus sul pannello non letto che attende da più tempo, o prima su uno il cui agente Claude sta per raffreddarsi, come l'azione della pagina Notifiche.\n\nOpzioni:\n  --json                Stampa il JSON\n  --id-format <mode>    refs, uuids o entrambi"
+            "value": "Uso: cmux jump-to-unread\n\nPorta il focus sul pannello non letto entrato per primo nella coda, sia che contenga una notifica sia che l'abbia solo segnato come non letto tu. Un pannello il cui agente Claude sta per raffreddarsi viene prima, a meno che tu non l'abbia mandato in fondo alla coda dei non letti. Come l'azione della pagina Notifiche.\n\nOpzioni:\n  --json                Stampa il JSON\n  --id-format <mode>    refs, uuids o entrambi"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ការប្រើប្រាស់៖ cmux jump-to-unread\n\nផ្តោតលើផ្ទាំងដែលមិនទាន់អានដែលរង់ចាំយូរបំផុត ឬផ្ទាំងដែលភ្នាក់ងារ Claude របស់វាជិតត្រជាក់មុន ដូចសកម្មភាពនៅទំព័រការជូនដំណឹង។\n\nទង់៖\n  --json                បោះពុម្ព JSON\n  --id-format <mode>    refs, uuids ឬទាំងពីរ"
+            "value": "ការប្រើប្រាស់៖ cmux jump-to-unread\n\nផ្តោតលើផ្ទាំងដែលមិនទាន់អានដែលចូលជួរមុនគេ ទោះបីវាមានការជូនដំណឹង ឬគ្រាន់តែអ្នកបានដាក់សញ្ញាថាមិនទាន់អាន។ ផ្ទាំងដែលភ្នាក់ងារ Claude របស់វាជិតត្រជាក់នឹងមកមុន លុះត្រាតែអ្នកបានផ្ញើវាទៅខាងក្រោយជួរមិនទាន់អាន។ ដូចសកម្មភាពនៅទំព័រការជូនដំណឹង។\n\nទង់៖\n  --json                បោះពុម្ព JSON\n  --id-format <mode>    refs, uuids ឬទាំងពីរ"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bruk: cmux jump-to-unread\n\nFokuserer på det uleste panelet som har ventet lengst, eller først ett der Claude-agenten snart blir kald, som handlingen på varslingssiden.\n\nFlagg:\n  --json                Skriv ut JSON\n  --id-format <mode>    refs, uuids eller begge"
+            "value": "Bruk: cmux jump-to-unread\n\nFokuserer på det uleste panelet som kom først inn i køen, enten det har et varsel eller bare er merket som ulest av deg. Et panel der Claude-agenten snart blir kald, kommer først, med mindre du har sendt det bakerst i køen av uleste. Som handlingen på varslingssiden.\n\nFlagg:\n  --json                Skriv ut JSON\n  --id-format <mode>    refs, uuids eller begge"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Użycie: cmux jump-to-unread\n\nPrzenosi fokus na nieprzeczytany panel, który czeka najdłużej, albo najpierw na ten, którego agent Claude wkrótce wystygnie, tak jak akcja na stronie powiadomień.\n\nFlagi:\n  --json                Wypisz JSON\n  --id-format <mode>    refs, uuids lub oba"
+            "value": "Użycie: cmux jump-to-unread\n\nPrzenosi fokus na nieprzeczytany panel, który jako pierwszy trafił do kolejki, niezależnie od tego, czy ma powiadomienie, czy został tylko przez ciebie oznaczony jako nieprzeczytany. Panel, którego agent Claude wkrótce wystygnie, idzie pierwszy, chyba że odesłałeś go na koniec kolejki nieprzeczytanych. Tak jak akcja na stronie powiadomień.\n\nFlagi:\n  --json                Wypisz JSON\n  --id-format <mode>    refs, uuids lub oba"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uso: cmux jump-to-unread\n\nFoca o painel não lido que espera há mais tempo, ou primeiro um cujo agente Claude está prestes a esfriar, como a ação da página de Notificações.\n\nOpções:\n  --json                Imprime JSON\n  --id-format <mode>    refs, uuids ou ambos"
+            "value": "Uso: cmux jump-to-unread\n\nFoca o painel não lido que entrou primeiro na fila, tenha ele uma notificação ou apenas a sua marcação como não lido. Um painel cujo agente Claude está prestes a esfriar vem primeiro, a menos que você o tenha enviado para o fim da fila de não lidas. Como a ação da página de Notificações.\n\nOpções:\n  --json                Imprime JSON\n  --id-format <mode>    refs, uuids ou ambos"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Использование: cmux jump-to-unread\n\nФокусирует непрочитанную панель, которая ждёт дольше всех, или сначала ту, чей агент Claude скоро остынет, как действие на странице уведомлений.\n\nФлаги:\n  --json                Вывести JSON\n  --id-format <mode>    refs, uuids или оба"
+            "value": "Использование: cmux jump-to-unread\n\nФокусирует непрочитанную панель, которая первой попала в очередь, неважно, есть ли в ней уведомление или вы лишь отметили её как непрочитанную. Панель, чей агент Claude скоро остынет, идёт первой, если только вы не отправили её в конец очереди непрочитанных. Как действие на странице уведомлений.\n\nФлаги:\n  --json                Вывести JSON\n  --id-format <mode>    refs, uuids или оба"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "การใช้งาน: cmux jump-to-unread\n\nโฟกัสบานหน้าต่างที่ยังไม่ได้อ่านซึ่งรอมานานที่สุด หรือบานที่เอเจนต์ Claude ใกล้จะเย็นลงก่อน ตรงกับการทำงานบนหน้าการแจ้งเตือน\n\nแฟล็ก:\n  --json                พิมพ์ JSON\n  --id-format <mode>    refs, uuids หรือทั้งสองอย่าง"
+            "value": "การใช้งาน: cmux jump-to-unread\n\nโฟกัสบานหน้าต่างที่ยังไม่ได้อ่านซึ่งเข้าคิวก่อน ไม่ว่าจะมีการแจ้งเตือนหรือเพียงแค่คุณทำเครื่องหมายว่ายังไม่อ่าน บานที่เอเจนต์ Claude ใกล้จะเย็นลงจะมาก่อน เว้นแต่คุณส่งไปท้ายคิวที่ยังไม่อ่านแล้ว ตรงกับการทำงานบนหน้าการแจ้งเตือน\n\nแฟล็ก:\n  --json                พิมพ์ JSON\n  --id-format <mode>    refs, uuids หรือทั้งสองอย่าง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kullanım: cmux jump-to-unread\n\nBildirimler sayfasındaki eylemle aynı şekilde, en uzun süredir bekleyen okunmamış bölmeye ya da önce Claude aracısının önbelleği soğumak üzere olan bölmeye odaklanır.\n\nBayraklar:\n  --json                JSON yazdır\n  --id-format <mode>    refs, uuids veya ikisi"
+            "value": "Kullanım: cmux jump-to-unread\n\nKuyruğa ilk giren okunmamış bölmeye odaklanır; bölmede bildirim olsun ya da yalnızca sizin işaretiniz olsun fark etmez. Claude aracısının önbelleği soğumak üzere olan bölme, onu okunmamış kuyruğunun sonuna göndermediyseniz önce gelir. Bildirimler sayfasındaki eylemle aynıdır.\n\nBayraklar:\n  --json                JSON yazdır\n  --id-format <mode>    refs, uuids veya ikisi"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Використання: cmux jump-to-unread\n\nФокусує непрочитану панель, яка чекає найдовше, або спершу ту, чий агент Claude скоро охолоне, як дія на сторінці сповіщень.\n\nПрапорці:\n  --json                Вивести JSON\n  --id-format <mode>    refs, uuids або обидва"
+            "value": "Використання: cmux jump-to-unread\n\nФокусує непрочитану панель, яка першою потрапила в чергу, незалежно від того, чи є в ній сповіщення, чи ви лише позначили її як непрочитану. Панель, чий агент Claude скоро охолоне, йде першою, якщо ви не відправили її в кінець черги непрочитаних. Як дія на сторінці сповіщень.\n\nПрапорці:\n  --json                Вивести JSON\n  --id-format <mode>    refs, uuids або обидва"
           }
         }
       }

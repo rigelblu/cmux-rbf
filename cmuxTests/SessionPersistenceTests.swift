@@ -1,6 +1,8 @@
 import CMUXAgentLaunch
+import CmuxAgentJournal
 import CmuxCore
 import CmuxFoundation
+import CmuxNotifications
 import CmuxWorkspaces
 import Darwin
 import XCTest
@@ -8099,5 +8101,317 @@ extension SessionPersistenceTests {
         XCTAssertNil(MarkdownPanelFileLinkResolver.resolve(rawPath: "missing.md", relativeToMarkdownFile: openedFile.path))
         XCTAssertNil(MarkdownPanelFileLinkResolver.resolve(rawPath: "notes.txt", relativeToMarkdownFile: openedFile.path))
         XCTAssertNil(MarkdownPanelFileLinkResolver.resolve(rawPath: "https://example.com/notes.md", relativeToMarkdownFile: openedFile.path))
+    }
+}
+
+// MARK: - cm-128.23 (Scenario 256): a mark's two times are saved, and an old file's marks take the launch stamp
+
+@MainActor
+extension SessionPersistenceTests {
+    private func t(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+
+    /// Runs `body` with the shared notification store installed on the app delegate, as a relaunch has it.
+    private func withMarkStore(_ body: (TerminalNotificationStore) throws -> Void) rethrows {
+        let store = TerminalNotificationStore.shared
+        let appDelegate = AppDelegate.shared ?? AppDelegate()
+        let originalNotificationStore = appDelegate.notificationStore
+        appDelegate.notificationStore = store
+        store.replaceNotificationsForTesting([])
+        defer {
+            store.replaceNotificationsForTesting([])
+            appDelegate.notificationStore = originalNotificationStore
+        }
+        try body(store)
+    }
+
+    private func window(_ workspaces: [SessionWorkspaceSnapshot], dock: SessionSplitContainerSnapshot? = nil) -> SessionWindowSnapshot {
+        SessionWindowSnapshot(
+            frame: nil,
+            display: nil,
+            tabManager: SessionTabManagerSnapshot(selectedWorkspaceIndex: 0, workspaces: workspaces),
+            sidebar: SessionSidebarSnapshot(isVisible: true, selection: .tabs, width: SessionPersistencePolicy.defaultSidebarWidth),
+            dock: dock
+        )
+    }
+
+    func testAPaneMarksTwoTimesRoundTripAndASentBackMarkStaysSentBack() throws {
+        try withMarkStore { _ in
+            let workspace = Workspace()
+            let marked = try XCTUnwrap(workspace.focusedPanelId)
+            let plain = try XCTUnwrap(workspace.newTerminalSplit(from: marked, orientation: .horizontal, focus: false)).id
+            workspace.markPanelUnread(marked, at: UnreadMarkTimes(markedAt: t(600.123), queuedAt: t(900.456)))
+
+            let snapshot = workspace.sessionSnapshot(includeScrollback: false)
+            let saved = try XCTUnwrap(snapshot.panels.first { $0.id == marked })
+            XCTAssertEqual(try XCTUnwrap(saved.manualUnreadMarkedAt), 600.123, accuracy: 0.000_5, "the marked time was not saved")
+            XCTAssertEqual(try XCTUnwrap(saved.manualUnreadQueuedAt), 900.456, accuracy: 0.000_5, "the place was not saved")
+            let unmarked = try XCTUnwrap(snapshot.panels.first { $0.id == plain })
+            XCTAssertNil(unmarked.manualUnreadMarkedAt, "a pane with no mark wrote a marked time")
+            XCTAssertNil(unmarked.manualUnreadQueuedAt, "a pane with no mark wrote a place")
+
+            let restored = Workspace()
+            let restoredId = try XCTUnwrap(restored.restoreSessionSnapshot(snapshot)[marked])
+            XCTAssertEqual(try XCTUnwrap(restored.manualUnreadMarkedAt[restoredId]).timeIntervalSince1970, 600.123, accuracy: 0.000_5)
+            XCTAssertEqual(try XCTUnwrap(restored.manualUnreadQueuedAt[restoredId]).timeIntervalSince1970, 900.456, accuracy: 0.000_5)
+            XCTAssertEqual(restored.unreadQueueMarks().first { $0.target == .workspace(tabId: restored.id, surfaceId: restoredId) }?.wasSentBack,
+                           true, "a mark sent back before the quit came back not sent back, so it would go first again")
+        }
+    }
+
+    /// Scenario 253, after a relaunch: a mark sent back before the quit, on a pane whose agent warns, doesn't go first after the
+    /// restore; a mark never sent back does.
+    func testASentBackMarkOnAWarningPaneStillDoesNotGoFirstAfterARestore() throws {
+        try withMarkStore { _ in
+            @MainActor func restoredStop(markedAt: TimeInterval, queuedAt: TimeInterval) throws -> (UnreadQueueStop, Workspace) {
+                let source = Workspace()
+                let panel = try XCTUnwrap(source.focusedPanelId)
+                source.markPanelUnread(panel, at: UnreadMarkTimes(markedAt: t(markedAt), queuedAt: t(queuedAt)))
+                let restored = Workspace()
+                let restoredId = try XCTUnwrap(restored.restoreSessionSnapshot(source.sessionSnapshot(includeScrollback: false))[panel])
+                restored.setAgentLifecycle(key: "claude_code", panelId: restoredId, lifecycle: .idle)
+                restored.agentCacheClocksByPanelId[restoredId] = AgentCacheClockEntry(
+                    panelId: restoredId, agentKey: "claude_code", sessionId: "s", transcriptPath: "/t", phase: .idle,
+                    requestStartedAt: Date().addingTimeInterval(-50 * 60), lifetime: 3600, state: .orange)
+                let stop = try XCTUnwrap(UnreadQueue.stops(in: [], marks: restored.unreadQueueMarks()).first)
+                return (stop, restored)
+            }
+            let (fresh, freshWorkspace) = try restoredStop(markedAt: 600, queuedAt: 600)
+            XCTAssertTrue(UnreadQueueCacheOrder.warnsFirst(fresh, in: freshWorkspace), "control: a restored mark never sent back goes first")
+            let (sentBack, sentBackWorkspace) = try restoredStop(markedAt: 600, queuedAt: 900)
+            XCTAssertFalse(UnreadQueueCacheOrder.warnsFirst(sentBack, in: sentBackWorkspace),
+                           "a mark sent back before the quit went first again after the restore")
+        }
+    }
+
+    func testAWorkspaceMarksTwoTimesRoundTripAndAWorkspaceWithNoMarkWritesNeither() throws {
+        try withMarkStore { store in
+            let workspace = Workspace()
+            store.markUnread(forTabId: workspace.id, at: UnreadMarkTimes(markedAt: t(600), queuedAt: t(900)))
+            defer { store.markRead(forTabId: workspace.id) }
+            let snapshot = workspace.sessionSnapshot(includeScrollback: false)
+            XCTAssertEqual(snapshot.manualUnreadMarkedAt, 600, "the workspace mark's marked time was not saved")
+            XCTAssertEqual(snapshot.manualUnreadQueuedAt, 900, "the workspace mark's place was not saved")
+            let plain = Workspace().sessionSnapshot(includeScrollback: false)
+            XCTAssertNil(plain.manualUnreadMarkedAt)
+            XCTAssertNil(plain.manualUnreadQueuedAt)
+            store.markRead(forTabId: workspace.id)
+
+            let restored = Workspace()
+            restored.restoreSessionSnapshot(snapshot)
+            defer { store.markRead(forTabId: restored.id) }
+
+            XCTAssertEqual(store.manualUnreadWorkspaceTimes[restored.id], UnreadMarkTimes(markedAt: t(600), queuedAt: t(900)),
+                           "the workspace mark did not come back with both times")
+        }
+    }
+
+    /// Q2 (Tom, "Start time"): a file saved before `.23` has `isManuallyUnread` and no times. In one pass at launch time L, its marks
+    /// and its counting hint take L − (n − 1 − i) ms in file order, across two workspaces and a window Dock, and none reads as sent back.
+    func testAnOldFilesMarksTakeTheLaunchStampInFileOrderAcrossTwoWorkspacesAndADock() throws {
+        try withMarkStore { store in
+            let sourceA = Workspace()
+            let aMark = try XCTUnwrap(sourceA.focusedPanelId)
+            let aHint = try XCTUnwrap(sourceA.newTerminalSplit(from: aMark, orientation: .horizontal, focus: false)).id
+            var snapA = sourceA.sessionSnapshot(includeScrollback: false)
+            snapA.panels = snapA.panels.map { panel in
+                var panel = panel
+                if panel.id == aMark { panel.isManuallyUnread = true }
+                if panel.id == aHint { panel.hasUnreadIndicator = true; panel.restoredUnreadContributesToWorkspace = true }
+                return panel
+            }
+            let sourceB = Workspace()
+            let bMark = try XCTUnwrap(sourceB.focusedPanelId)
+            var snapB = sourceB.sessionSnapshot(includeScrollback: false)
+            snapB.isManuallyUnread = true
+            snapB.panels = snapB.panels.map { panel in
+                var panel = panel
+                if panel.id == bMark { panel.isManuallyUnread = true }
+                return panel
+            }
+            let windowId = UUID()
+            let sourceDock = DockSplitStore(workspaceId: UUID(), scope: .global, baseDirectoryProvider: { nil })
+            let dock = DockSplitStore(workspaceId: windowId, scope: .global, baseDirectoryProvider: { nil })
+            sourceDock.notificationStore = store
+            dock.notificationStore = store
+            defer {
+                sourceDock.closeAllPanels()
+                dock.closeAllPanels()
+                store.markRead(forTabId: windowId)
+                store.markRead(forTabId: sourceDock.workspaceId)
+            }
+            let dockMark = try XCTUnwrap(sourceDock.newSurface(
+                kind: .terminal, inPane: try XCTUnwrap(sourceDock.bonsplitController.allPaneIds.first), focus: false))
+            var dockSnap = sourceDock.sessionSnapshot(includeScrollback: false)
+            dockSnap.panels = dockSnap.panels.map { panel in
+                var panel = panel
+                panel.isManuallyUnread = panel.id == dockMark
+                panel.manualUnreadMarkedAt = nil
+                panel.manualUnreadQueuedAt = nil
+                return panel
+            }
+            let launch = t(1_000_000)
+            let stamps = UnreadMarkLaunchStamps.shared
+            stamps.beginPass(keys: UnreadMarkLaunchStamps.keys(windows: [window([snapA, snapB], dock: dockSnap)]), at: launch)
+
+            let restoredA = Workspace(), restoredB = Workspace()
+            let mapA = restoredA.restoreSessionSnapshot(snapA)
+            let mapB = restoredB.restoreSessionSnapshot(snapB)
+            let mapDock = dock.restoreSessionSnapshot(dockSnap)
+            stamps.endPass()
+            defer { store.markRead(forTabId: restoredB.id) }
+
+            func ms(_ n: Double) -> Date { launch.addingTimeInterval(-n / 1000) }
+            let aMarkId = try XCTUnwrap(mapA[aMark]), aHintId = try XCTUnwrap(mapA[aHint]), bMarkId = try XCTUnwrap(mapB[bMark])
+            let dockId = try XCTUnwrap(mapDock[dockMark])
+            // A's two panels take L − 4 ms and L − 3 ms in the order the file lists them.
+            let markFirst = try XCTUnwrap(snapA.panels.firstIndex { $0.id == aMark }) < (try XCTUnwrap(snapA.panels.firstIndex { $0.id == aHint }))
+            XCTAssertEqual(restoredA.manualUnreadMarkedAt[aMarkId], ms(markFirst ? 4 : 3), "A's pane mark did not take its stamp in file order")
+            XCTAssertEqual(restoredA.unreadQueueMarks().first { $0.target == .workspace(tabId: restoredA.id, surfaceId: aHintId) }?.queuedAt,
+                           ms(markFirst ? 3 : 4), "A's counting hint did not take its stamp in file order, or is not in the queue")
+            XCTAssertEqual(store.manualUnreadWorkspaceTimes[restoredB.id], UnreadMarkTimes(at: ms(2)), "B's workspace mark did not take L − 2 ms")
+            XCTAssertEqual(restoredB.manualUnreadMarkedAt[bMarkId], ms(1), "B's pane mark did not take L − 1 ms")
+            XCTAssertEqual(store.windowDockUnreadTimes[WindowDockUnreadTarget(windowId: windowId, surfaceId: dockId)], UnreadMarkTimes(at: launch),
+                           "the Dock's mark did not take L")
+            XCTAssertFalse((restoredA.unreadQueueMarks() + restoredB.unreadQueueMarks()).contains(where: \.wasSentBack),
+                           "a mark from an old file reads as sent back")
+
+            // A workspace restored on its own is a pass of its own: its own L, not the launch's.
+            let before = Date()
+            let alone = Workspace()
+            let aloneId = try XCTUnwrap(alone.restoreSessionSnapshot(snapA)[aMark])
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(alone.manualUnreadMarkedAt[aloneId]), before.addingTimeInterval(-0.01),
+                                        "a workspace restored on its own took another pass's stamp")
+        }
+    }
+
+    func testAMarkWithOneSavedTimeCopiesItToTheOtherAndIsNotSentBack() throws {
+        try withMarkStore { _ in
+            let source = Workspace()
+            let first = try XCTUnwrap(source.focusedPanelId)
+            let second = try XCTUnwrap(source.newTerminalSplit(from: first, orientation: .horizontal, focus: false)).id
+            var snapshot = source.sessionSnapshot(includeScrollback: false)
+            snapshot.panels = snapshot.panels.map { panel in
+                var panel = panel
+                panel.isManuallyUnread = true
+                if panel.id == first { panel.manualUnreadMarkedAt = nil; panel.manualUnreadQueuedAt = 900 }
+                if panel.id == second { panel.manualUnreadMarkedAt = 600; panel.manualUnreadQueuedAt = nil }
+                return panel
+            }
+            // A pass at a later L: neither mark may take it.
+            UnreadMarkLaunchStamps.shared.beginPass(keys: UnreadMarkLaunchStamps.keys(workspace: snapshot), at: t(5_000))
+            let restored = Workspace()
+            let map = restored.restoreSessionSnapshot(snapshot)
+            UnreadMarkLaunchStamps.shared.endPass()
+
+            let placeOnly = try XCTUnwrap(map[first]), markedOnly = try XCTUnwrap(map[second])
+            XCTAssertEqual(restored.manualUnreadMarkedAt[placeOnly], t(900), "a mark with only a place did not take it as its marked time")
+            XCTAssertEqual(restored.manualUnreadQueuedAt[placeOnly], t(900))
+            XCTAssertEqual(restored.manualUnreadQueuedAt[markedOnly], t(600), "a mark with only a marked time did not take it as its place")
+            XCTAssertFalse(restored.unreadQueueMarks().contains(where: \.wasSentBack), "a mark with one saved time reads as sent back")
+        }
+    }
+
+    func testARestoredHintThatDoesNotCountIsNotInTheQueue() throws {
+        try withMarkStore { _ in
+            let source = Workspace()
+            let panel = try XCTUnwrap(source.focusedPanelId)
+            var snapshot = source.sessionSnapshot(includeScrollback: false)
+            snapshot.panels = snapshot.panels.map { saved in
+                var saved = saved
+                saved.hasUnreadIndicator = true
+                saved.restoredUnreadContributesToWorkspace = saved.id != panel
+                return saved
+            }
+            let restored = Workspace()
+            let restoredId = try XCTUnwrap(restored.restoreSessionSnapshot(snapshot)[panel])
+            XCTAssertTrue(restored.hasRestoredUnreadIndicator(panelId: restoredId), "setup: the hint is restored")
+            XCTAssertTrue(restored.unreadQueueMarks().isEmpty, "a hint for a notification read while focused is in ⌘⇧U's queue")
+        }
+    }
+
+    /// The deferred browser tab's guard: its metadata applies again when he selects it, after the pass has ended. A pane that already
+    /// has its mark (here with a hint beside it, which the second apply clears first) keeps the pass's stamp.
+    func testASecondApplyOfAMarkedPanesMetadataAfterThePassMovesNothing() throws {
+        try withMarkStore { _ in
+            let source = Workspace()
+            let panel = try XCTUnwrap(source.focusedPanelId)
+            var snapshot = source.sessionSnapshot(includeScrollback: false)
+            snapshot.panels = snapshot.panels.map { saved in
+                var saved = saved
+                saved.isManuallyUnread = true
+                saved.hasUnreadIndicator = true
+                saved.restoredUnreadContributesToWorkspace = true
+                return saved
+            }
+            let launch = t(1_000_000)
+            UnreadMarkLaunchStamps.shared.beginPass(keys: UnreadMarkLaunchStamps.keys(workspace: snapshot), at: launch)
+            let restored = Workspace()
+            let restoredId = try XCTUnwrap(restored.restoreSessionSnapshot(snapshot)[panel])
+            UnreadMarkLaunchStamps.shared.endPass()
+            XCTAssertEqual(restored.manualUnreadMarkedAt[restoredId], launch, "setup: the mark took the pass's stamp")
+            let saved = try XCTUnwrap(snapshot.panels.first { $0.id == panel })
+
+            restored.applySessionPanelMetadata(saved, toPanelId: restoredId)
+
+            XCTAssertEqual(restored.manualUnreadMarkedAt[restoredId], launch, "the second apply moved when he marked it")
+            XCTAssertEqual(restored.manualUnreadQueuedAt[restoredId], launch, "the second apply moved the mark's place")
+        }
+    }
+
+    /// The lead's ruling: the second apply keeps the hint's place as it keeps the mark's, so when the mark goes the hint comes out
+    /// from behind it at its first place, not at the time of the second apply.
+    func testASecondApplyKeepsARestoredHintsTimesBesideAMark() throws {
+        try withMarkStore { _ in
+            let source = Workspace()
+            let panel = try XCTUnwrap(source.focusedPanelId)
+            var snapshot = source.sessionSnapshot(includeScrollback: false)
+            snapshot.panels = snapshot.panels.map { saved in
+                var saved = saved
+                saved.isManuallyUnread = true
+                saved.hasUnreadIndicator = true
+                saved.restoredUnreadContributesToWorkspace = true
+                return saved
+            }
+            let launch = t(1_000_000)
+            UnreadMarkLaunchStamps.shared.beginPass(keys: UnreadMarkLaunchStamps.keys(workspace: snapshot), at: launch)
+            let restored = Workspace()
+            let restoredId = try XCTUnwrap(restored.restoreSessionSnapshot(snapshot)[panel])
+            UnreadMarkLaunchStamps.shared.endPass()
+            let saved = try XCTUnwrap(snapshot.panels.first { $0.id == panel })
+            restored.applySessionPanelMetadata(saved, toPanelId: restoredId)
+            XCTAssertTrue(restored.hasRestoredUnreadIndicator(panelId: restoredId), "setup: the hint is back behind the mark")
+
+            // No reader clears a pane's mark alone (`markPanelRead` and `clearManualUnread` clear the hint too), so the mark goes
+            // through the state the queue reads.
+            restored.manualUnreadPanelIds.remove(restoredId)
+            restored.manualUnreadMarkedAt.removeValue(forKey: restoredId)
+
+            let hint = try XCTUnwrap(restored.unreadQueueMarks().first { $0.target == .workspace(tabId: restored.id, surfaceId: restoredId) },
+                                     "the hint is not in the queue once the mark is gone")
+            XCTAssertEqual(hint.queuedAt, launch, "the second apply moved the hint's place to the time of the apply")
+            XCTAssertFalse(hint.wasSentBack)
+        }
+    }
+
+    /// An older file decodes without the keys, and a file the new build writes decodes in a build that doesn't know them.
+    func testAMarkWithNeitherKeyDecodesAndANewFileDecodesWithoutTheKeys() throws {
+        let source = Workspace()
+        var panel = try XCTUnwrap(source.sessionSnapshot(includeScrollback: false).panels.first)
+        panel.isManuallyUnread = true
+        panel.manualUnreadMarkedAt = 600
+        panel.manualUnreadQueuedAt = 900
+        let data = try JSONEncoder().encode(panel)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["manualUnreadMarkedAt"] as? Double, 600, "setup: the key is in the file")
+        struct OlderPanel: Decodable { let id: UUID; let isManuallyUnread: Bool }
+        let older = try JSONDecoder().decode(OlderPanel.self, from: data)
+        XCTAssertTrue(older.isManuallyUnread, "a build without the keys failed to read the new file")
+
+        object.removeValue(forKey: "manualUnreadMarkedAt")
+        object.removeValue(forKey: "manualUnreadQueuedAt")
+        let old = try JSONDecoder().decode(SessionPanelSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertTrue(old.isManuallyUnread)
+        XCTAssertNil(old.manualUnreadMarkedAt)
+        XCTAssertNil(old.manualUnreadQueuedAt)
     }
 }

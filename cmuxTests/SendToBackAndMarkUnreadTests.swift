@@ -82,7 +82,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
     /// The order a ⌘⇧U walk takes the panes in: the newest notification of each stop, oldest stop first.
     /// This is the function the walk itself calls (`UnreadQueue.stops`), over the store's own snapshots.
     private func walkOrder() -> [UUID] {
-        UnreadQueue.stops(in: store.notifications.map(\.notificationNavigationSnapshot)).map(\.newest.id)
+        UnreadQueue.stops(in: store.notifications.map(\.notificationNavigationSnapshot)).compactMap(\.newest?.id)
     }
 
     private func pane(_ tab: UUID, _ surface: UUID?) -> UnreadQueueTarget {
@@ -277,7 +277,8 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
         XCTAssertEqual(store.rowTargetsToSendBack(forWorkspaceIds: [tab]), [pane(tab, newest)])
     }
 
-    func testCanSendToBackIsOnWhenAnyRowHoldsANotificationAndNotForMarksAlone() {
+    // (cm-128.23, Tom 2026-11-30, Q109 narrowed) His mark alone now turns the row's Send to Back on, and the row sends it.
+    func testCanSendToBackIsOnWhenAnyRowHoldsANotificationOrHisMark() {
         let unreadTab = UUID(), readTab = UUID(), markTab = UUID(), emptyTab = UUID()
         store.replaceNotificationsForTesting([
             notification(tab: unreadTab, surface: UUID(), queuedAt: 10),
@@ -289,10 +290,10 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
 
         XCTAssertTrue(store.canSendToBack(forWorkspaceIds: [unreadTab]))
         XCTAssertTrue(store.canSendToBack(forWorkspaceIds: [readTab]), "a read target is on: it comes back unread")
-        XCTAssertFalse(store.canSendToBack(forWorkspaceIds: [markTab]), "his mark alone is neither an unread nor a read target")
+        XCTAssertTrue(store.canSendToBack(forWorkspaceIds: [markTab]), "his mark alone is something to send back (cm-128.23)")
         XCTAssertFalse(store.canSendToBack(forWorkspaceIds: [emptyTab]))
         XCTAssertTrue(store.canSendToBack(forWorkspaceIds: [emptyTab, markTab, readTab]), "any one row is enough")
-        XCTAssertEqual(store.rowTargetsToSendBack(forWorkspaceIds: [markTab]), [], "a mark-only row sends nothing")
+        XCTAssertEqual(store.rowTargetsToSendBack(forWorkspaceIds: [markTab]), [pane(markTab, nil)], "a mark-only row sends its mark (cm-128.23)")
     }
 
     // MARK: Step 2: the put-back mark in the store
@@ -1288,7 +1289,8 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
     }
 
     // Scenario 188 (step 4b R3): a bell and a restored mark stay marks, in a workspace and in the window Dock. Each case runs the code the
-    // system path runs; the notification stays read, the mark is a mark, and the walk opens news before it.
+    // system path runs; the notification stays read, the mark is a mark, and the walk opens the news, which joined before it ((cm-128.23):
+    // one line by place, where `.11` opened every mark after all news).
 
     /// A terminal in the window Dock with the Dock's attention routing installed, as `DockRuntimeParityTests` seeds one (that helper is private).
     private func seedDockTerminalPanel(_ dock: DockSplitStore) throws -> TerminalPanel {
@@ -1323,8 +1325,8 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             XCTAssertTrue(storedA.isRead, "the bell turned the notification unread")
             XCTAssertFalse(storedA.isPutBack)
             XCTAssertTrue(otherWs.manualUnreadPanelIds.contains(otherPanelId), "the bell leaves a plain pane mark")
-            XCTAssertEqual(walkOrder(), [news.id], "the read notification is no stop: marks come after all news")
-            XCTAssertEqual(appDelegate.jumpToOldestUnread()?.id, news.id, "the walk opens the news before the mark")
+            XCTAssertEqual(walkOrder(), [news.id], "the read notification is no stop")
+            XCTAssertEqual(appDelegate.jumpToOldestUnread()?.id, news.id, "the walk opens the news, which joined before the mark (cm-128.23)")
             XCTAssertEqual(manager.selectedTabId, thirdWs.id, "and goes to the news, not the marked pane (here was \(here.id))")
         }
     }
@@ -1336,7 +1338,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             let paneRead = notification(tab: ws.id, surface: panelId, queuedAt: 1, isRead: true)
             let newsWs = manager.addWorkspace(select: false, eagerLoadTerminal: false)
             let newsPanel = try XCTUnwrap(newsWs.focusedPanelId)
-            let news = notification(tab: newsWs.id, surface: newsPanel, queuedAt: 5) // cmux-rbf: step 7 R4: the walk opens marks after all news
+            let news = notification(tab: newsWs.id, surface: newsPanel, queuedAt: 5) // cmux-rbf: step 7 R4; (cm-128.23) the news joined before the marks this test sets
             store.replaceNotificationsForTesting([news, paneRead])
 
             // A pane's restored mark: `applySessionPanelMetadata` is what the restore runs for each pane (Workspace.swift, isManuallyUnread).
@@ -1346,7 +1348,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             XCTAssertTrue(ws.manualUnreadPanelIds.contains(panelId), "the restore leaves a pane mark")
             XCTAssertEqual(stored(paneRead.id)?.isRead, true, "the restore turned the notification unread")
             XCTAssertEqual(stored(paneRead.id)?.isPutBack, false)
-            XCTAssertEqual(walkOrder(), [news.id], "the read notification is no stop: the restored mark comes after all news")
+            XCTAssertEqual(walkOrder(), [news.id], "the read notification is no stop")
 
             // The workspace's restored mark: a whole snapshot through `restoreSessionSnapshot`, as a relaunch runs it.
             let restored = Workspace()
@@ -1360,7 +1362,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             XCTAssertTrue(store.notifications.filter { $0.tabId == restored.id }.allSatisfy { $0.isRead && !$0.isPutBack },
                           "the restore turned a notification unread")
             XCTAssertEqual(walkOrder(), [news.id], "the restored workspace's read notification is no stop either")
-            XCTAssertEqual(appDelegate.jumpToOldestUnread()?.id, news.id, "the walk opens the news before the restored marks")
+            XCTAssertEqual(appDelegate.jumpToOldestUnread()?.id, news.id, "the walk opens the news, which joined before the restored marks (cm-128.23)")
         }
     }
 
@@ -1384,7 +1386,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             XCTAssertTrue(store.hasManualUnread(forTabId: dock.workspaceId, surfaceId: panel.id), "the Dock's bell leaves a Dock mark")
             XCTAssertEqual(stored(d.id)?.isRead, true, "the bell turned the Dock notification unread")
             XCTAssertEqual(stored(d.id)?.isPutBack, false)
-            XCTAssertEqual(walkOrder(), [news.id], "the read notification is no stop: the Dock mark comes after all news")
+            XCTAssertEqual(walkOrder(), [news.id], "the read notification is no stop")
         }
     }
 
@@ -1399,7 +1401,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             let d = notification(tab: dock.workspaceId, surface: panel.id, queuedAt: 1, isRead: true)
             let newsWs = manager.addWorkspace(select: false, eagerLoadTerminal: false)
             let newsPanel = try XCTUnwrap(newsWs.focusedPanelId)
-            let news = notification(tab: newsWs.id, surface: newsPanel, queuedAt: 5) // cmux-rbf: step 7 R4: the walk opens marks after all news
+            let news = notification(tab: newsWs.id, surface: newsPanel, queuedAt: 5) // cmux-rbf: step 7 R4; (cm-128.23) the news joined before the marks this test sets
             store.replaceNotificationsForTesting([news, d])
 
             dock.adoptManualUnreadState(true, panelId: panel.id)
@@ -1407,8 +1409,8 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             XCTAssertTrue(store.hasManualUnread(forTabId: dock.workspaceId, surfaceId: panel.id), "the Dock's restore leaves a Dock mark")
             XCTAssertEqual(stored(d.id)?.isRead, true, "the restore turned the Dock notification unread")
             XCTAssertEqual(stored(d.id)?.isPutBack, false)
-            XCTAssertEqual(walkOrder(), [news.id], "the read notification is no stop: the Dock mark comes after all news")
-            XCTAssertEqual(appDelegate.jumpToOldestUnread()?.id, news.id, "the walk opens the news before the Dock mark")
+            XCTAssertEqual(walkOrder(), [news.id], "the read notification is no stop")
+            XCTAssertEqual(appDelegate.jumpToOldestUnread()?.id, news.id, "the walk opens the news, which joined before the Dock mark (cm-128.23)")
         }
     }
 
@@ -1558,8 +1560,8 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
         XCTAssertEqual(walkOrder(), [y.id, x.id, z.id], "X and Z went to the back, in the order they had")
     }
 
-    // Scenario 176, AppKit row: enabled whenever a row holds a notification, unread or read; his mark alone is neither.
-    func testAppKitSendToBackIsEnabledOnlyForRowsHoldingANotification() throws {
+    // Scenario 176, AppKit row: enabled whenever a row holds a notification, unread or read, or (cm-128.23) his mark.
+    func testAppKitSendToBackIsEnabledOnlyForRowsHoldingANotificationOrAMark() throws {
         let manager = TabManager(autoWelcomeIfNeeded: false)
         let emptyRow = try XCTUnwrap(manager.selectedWorkspace)
         let markRow = manager.addWorkspace(select: false, eagerLoadTerminal: false)
@@ -1579,7 +1581,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             return menu.items[index].isEnabled
         }
         XCTAssertFalse(try enabled([emptyRow]), "no notification")
-        XCTAssertFalse(try enabled([markRow]), "his mark alone is neither an unread nor a read target")
+        XCTAssertTrue(try enabled([markRow]), "his mark alone is something to send back (cm-128.23)")
         XCTAssertTrue(try enabled([readRow]), "a read target is on: it comes back unread")
         XCTAssertTrue(try enabled([unreadRow]))
         XCTAssertTrue(try enabled([emptyRow, unreadRow]), "any one row is enough")
@@ -1678,7 +1680,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             XCTAssertFalse(provider(tabId, paneId), "no notification")
 
             ws.markPanelUnread(panel)
-            XCTAssertFalse(provider(tabId, paneId), "his pane mark alone is neither an unread nor a read target")
+            XCTAssertTrue(provider(tabId, paneId), "his pane mark alone is something to send back (cm-128.23)")
             ws.markPanelRead(panel)
 
             store.replaceNotificationsForTesting([notification(tab: ws.id, surface: nil, queuedAt: 1)])
@@ -1786,7 +1788,7 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
             store.replaceNotificationsForTesting([])
             XCTAssertFalse(provider(tabId, paneId), "no notification")
             _ = store.markWindowDockSurfaceUnread(windowId: dock.workspaceId, surfaceId: panel.id)
-            XCTAssertFalse(provider(tabId, paneId), "a Dock mark alone is neither an unread nor a read target")
+            XCTAssertTrue(provider(tabId, paneId), "a Dock mark alone is something to send back (cm-128.23)")
             _ = store.clearWindowDockSurfaceUnread(windowId: dock.workspaceId, surfaceId: panel.id)
             store.replaceNotificationsForTesting([notification(tab: dock.workspaceId, surface: panel.id, queuedAt: 1)])
             XCTAssertTrue(provider(tabId, paneId), "an unread Dock notification")
@@ -1836,41 +1838,49 @@ final class SendToBackAndMarkUnreadTests: XCTestCase {
 
     // MARK: Step 7 R4: cases the menus claimed but no test reached
 
-    // Scenario 176: a row with only his pane mark, or only a restored indicator, is neither an unread nor a read target.
-    func testAppKitSendToBackIsOffForARowWithOnlyAPaneMarkOrARestoredIndicator() throws {
-        let manager = TabManager(autoWelcomeIfNeeded: false)
-        let paneMarkRow = try XCTUnwrap(manager.selectedWorkspace)
-        let restoredRow = manager.addWorkspace(select: false, eagerLoadTerminal: false)
-        store.replaceNotificationsForTesting([])
-        let panel = try XCTUnwrap(paneMarkRow.focusedPanelId)
-        paneMarkRow.markPanelUnread(panel)
-        defer { paneMarkRow.markPanelRead(panel) }
-        _ = store.restoreUnreadIndicator(forTabId: restoredRow.id)
-        defer { _ = store.clearRestoredUnreadIndicator(forTabId: restoredRow.id) }
-        XCTAssertTrue(paneMarkRow.manualUnreadPanelIds.contains(panel), "setup: the pane carries his mark")
-        XCTAssertTrue(store.hasRestoredUnreadIndicator(forTabId: restoredRow.id), "setup: the row carries a restored indicator")
+    // Scenario 176: a row with only his pane mark, or only a restored indicator, holds something to send back (cm-128.23, Tom
+    // 2026-11-30, Q109 narrowed: was off). The rows live in a main window, where the store reaches a workspace's pane marks.
+    func testAppKitSendToBackIsOnForARowWithOnlyAPaneMarkOrARestoredIndicator() throws {
+        try withMainWindow { _, manager, _ in
+            let paneMarkRow = try XCTUnwrap(manager.selectedWorkspace)
+            let restoredRow = manager.addWorkspace(select: false, eagerLoadTerminal: false)
+            store.replaceNotificationsForTesting([])
+            let panel = try XCTUnwrap(paneMarkRow.focusedPanelId)
+            paneMarkRow.markPanelUnread(panel)
+            defer { paneMarkRow.markPanelRead(panel) }
+            _ = store.restoreUnreadIndicator(forTabId: restoredRow.id)
+            defer { _ = store.clearRestoredUnreadIndicator(forTabId: restoredRow.id) }
+            XCTAssertTrue(paneMarkRow.manualUnreadPanelIds.contains(panel), "setup: the pane carries his mark")
+            XCTAssertTrue(store.hasRestoredUnreadIndicator(forTabId: restoredRow.id), "setup: the row carries a restored indicator")
 
-        for (name, row) in [("pane mark only", paneMarkRow), ("restored indicator only", restoredRow)] {
-            let menu = rowMenu(manager: manager, tab: row, ids: [row.id])
-            let index = try XCTUnwrap(sendToBackItemIndex(in: menu), "the row menu has no Send to Back of Unread Queue item")
-            XCTAssertFalse(menu.items[index].isEnabled, "\(name): the item is on with no notification")
+            for (name, row) in [("pane mark only", paneMarkRow), ("restored indicator only", restoredRow)] {
+                let menu = rowMenu(manager: manager, tab: row, ids: [row.id])
+                let index = try XCTUnwrap(sendToBackItemIndex(in: menu), "the row menu has no Send to Back of Unread Queue item")
+                XCTAssertTrue(menu.items[index].isEnabled, "\(name): the item is off on his mark")
+            }
+            XCTAssertTrue(store.canSendToBack(forWorkspaceIds: [restoredRow.id]))
         }
-        XCTAssertFalse(store.canSendToBack(forWorkspaceIds: [restoredRow.id]))
     }
 
-    func testWorkspaceTabProviderIgnoresARestoredIndicator() throws {
+    // (cm-128.23, the lead's ruling, was `testWorkspaceTabProviderIgnoresARestoredIndicator`) The tab menu follows ⌘⌃U: on the pane a
+    // workspace's restored indicator belongs to (its representative pane) the item is on and moves it; on any other pane it stays grey.
+    func testWorkspaceTabProviderTurnsOnForTheRepresentativePaneOfARestoredIndicatorOnly() throws {
         try withMainWindow { _, manager, _ in
             let ws = try XCTUnwrap(manager.selectedWorkspace)
             let panel = try XCTUnwrap(ws.focusedPanelId)
             let tabId = try XCTUnwrap(ws.surfaceIdFromPanelId(panel))
             let paneId = try XCTUnwrap(ws.paneId(forPanelId: panel))
+            let other = try XCTUnwrap(ws.newTerminalSurface(inPane: paneId, focus: false)).id
+            let otherTabId = try XCTUnwrap(ws.surfaceIdFromPanelId(other))
             let provider = try XCTUnwrap(ws.bonsplitController.tabContextSendToBackAvailabilityProvider)
             store.replaceNotificationsForTesting([])
             _ = store.restoreUnreadIndicator(forTabId: ws.id)
             defer { _ = store.clearRestoredUnreadIndicator(forTabId: ws.id) }
             XCTAssertTrue(store.hasRestoredUnreadIndicator(forTabId: ws.id), "setup: the workspace carries a restored indicator")
+            XCTAssertEqual(ws.representativePanelIdForWorkspaceManualUnread(), panel, "setup: the indicator belongs to the focused pane")
 
-            XCTAssertFalse(provider(tabId, paneId), "a restored indicator is neither an unread nor a read target")
+            XCTAssertTrue(provider(tabId, paneId), "the pane the restored indicator belongs to is grey")
+            XCTAssertFalse(provider(otherTabId, paneId), "another pane of the workspace turned on for the workspace's indicator")
         }
     }
 

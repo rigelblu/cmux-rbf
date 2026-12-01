@@ -18,6 +18,9 @@ extension DockSplitStore {
         sourceWorkspaceResolver: (UUID) -> Workspace? = { _ in nil }
     ) -> [UUID: UUID] {
         guard !isRetired, snapshot.panels.allSatisfy(acceptsRestoredDisplay) else { return [:] }
+        // (cm-128.23) Joins the launch's launch-stamp pass, or opens one for a Dock restored on its own.
+        UnreadMarkLaunchStamps.shared.beginPass(keys: UnreadMarkLaunchStamps.keys(dock: snapshot))
+        defer { UnreadMarkLaunchStamps.shared.endPass() }
         sessionRestoreDepth += 1
         defer {
             sessionRestoreDepth = max(sessionRestoreDepth - 1, 0)
@@ -803,7 +806,12 @@ extension DockSplitStore {
         bindSurface(tabId, toPanelId: panel.id)
         adoptManualUnreadState(
             snapshot.isManuallyUnread,
-            panelId: panel.id
+            panelId: panel.id,
+            times: .restored( // (cm-128.23)
+                markedAt: snapshot.manualUnreadMarkedAt,
+                queuedAt: snapshot.manualUnreadQueuedAt,
+                stamp: UnreadMarkLaunchStamps.shared.stamp(for: snapshot.id)
+            )
         )
         installSubscription(for: panel)
         applyVisibility(to: panel)

@@ -1011,14 +1011,17 @@ final class WorkspaceManualUnreadTests: XCTestCase {
 
         currentWorkspace.focusPanel(focusedPanelId)
         currentWorkspace.markPanelUnread(otherPanel.id)
+        currentWorkspace.manualUnreadMarkedAt[otherPanel.id] = Date(timeIntervalSinceNow: -60) // (cm-128.23) marked first, no tie
         store.markUnread(forTabId: nextWorkspace.id)
 
         XCTAssertNil(appDelegate.markFocusedNotificationAsOldestUnreadAndJumpToNextLatestUnread(preferredWindow: window))
 
-        XCTAssertEqual(manager.selectedTabId, nextWorkspace.id)
+        // (cm-128.23) The walk goes by his place order, not workspace order: otherPanel's mark joined before nextWorkspace's, so it
+        // opens first, in the workspace he is already in.
+        XCTAssertEqual(manager.selectedTabId, currentWorkspace.id)
         XCTAssertTrue(currentWorkspace.manualUnreadPanelIds.contains(focusedPanelId))
-        XCTAssertTrue(currentWorkspace.manualUnreadPanelIds.contains(otherPanel.id))
-        XCTAssertFalse(store.workspaceIsUnread(forTabId: nextWorkspace.id))
+        XCTAssertFalse(currentWorkspace.manualUnreadPanelIds.contains(otherPanel.id), "the walk did not open otherPanel's older mark")
+        XCTAssertTrue(store.workspaceIsUnread(forTabId: nextWorkspace.id), "nextWorkspace's newer mark was read ahead of its turn")
     }
 
     // (cm-128.11) Changed on purpose: the exclusion is one pane, not a workspace.

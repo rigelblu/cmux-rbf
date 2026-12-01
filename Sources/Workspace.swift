@@ -272,6 +272,7 @@ extension Workspace {
         }
         let notificationStore = AppDelegate.shared?.notificationStore
         let isWorkspaceManuallyUnread = notificationStore?.hasManualUnread(forTabId: id) ?? false
+        let workspaceMarkTimes = isWorkspaceManuallyUnread ? notificationStore?.manualUnreadWorkspaceTimes[id] : nil // (cm-128.23)
         let hasWorkspaceUnreadIndicator =
             (notificationStore?.hasUnreadNotification(forTabId: id, surfaceId: nil) ?? false) ||
             (notificationStore?.hasRestoredUnreadIndicator(forTabId: id) ?? false)
@@ -294,6 +295,8 @@ extension Workspace {
             isMuted: isMuted,
             groupId: groupId,
             isManuallyUnread: isWorkspaceManuallyUnread,
+            manualUnreadMarkedAt: workspaceMarkTimes?.savedMarkedAt, // (cm-128.23)
+            manualUnreadQueuedAt: workspaceMarkTimes?.savedQueuedAt,
             hasUnreadIndicator: hasWorkspaceUnreadIndicator,
             notifications: workspaceNotificationSnapshots.isEmpty ? nil : workspaceNotificationSnapshots,
             currentDirectory: currentDirectory,
@@ -339,6 +342,9 @@ extension Workspace {
         deferBrowserPanels: Bool = false
     ) -> [UUID: UUID] {
         guard acceptsRestoredSession(snapshot) else { return [:] }
+        // (cm-128.23) A workspace restored on its own is a launch-stamp pass of its own; inside a launch it joins the launch's pass.
+        UnreadMarkLaunchStamps.shared.beginPass(keys: UnreadMarkLaunchStamps.keys(workspace: snapshot))
+        defer { UnreadMarkLaunchStamps.shared.endPass() }
         let finishWork = beginTerminalGeometryTransition(.restore)
         defer { finishWork() }
         // cmux-rbf #cm-73.16: new restore owns new per-tab baselines.
@@ -539,14 +545,17 @@ extension Workspace {
             clearPanelGitBranch(panelId: focusedPanelId)
         }
         let isWorkspaceManuallyUnread = snapshot.isManuallyUnread == true
-        restoreWorkspaceManualUnread(isWorkspaceManuallyUnread)
+        let launchStamp = UnreadMarkLaunchStamps.shared.stamp(for: snapshot.workspaceId) // (cm-128.23)
+        restoreWorkspaceManualUnread(isWorkspaceManuallyUnread, at: .restored(
+            markedAt: snapshot.manualUnreadMarkedAt, queuedAt: snapshot.manualUnreadQueuedAt, stamp: launchStamp
+        ))
         let restoredNotifications = restoredSessionNotifications(
             from: snapshot,
             oldToNewPanelIds: oldToNewPanelIds
         )
         let hasUnreadWorkspaceNotification = snapshot.notifications?.contains { !$0.isRead } == true
         if snapshot.hasUnreadIndicator == true, !hasUnreadWorkspaceNotification {
-            AppDelegate.shared?.notificationStore?.restoreUnreadIndicator(forTabId: id)
+            AppDelegate.shared?.notificationStore?.restoreUnreadIndicator(forTabId: id, at: UnreadMarkTimes(at: launchStamp ?? Date()))
         } else {
             AppDelegate.shared?.notificationStore?.clearRestoredUnreadIndicator(forTabId: id)
         }
@@ -691,6 +700,7 @@ extension Workspace {
         }()
         let isPinned = pinnedPanelIds.contains(panelId)
         let isManuallyUnread = manualUnreadPanelIds.contains(panelId)
+        let manualUnreadTimes = self.manualUnreadTimes(panelId: panelId) // (cm-128.23)
         let panelNotificationSnapshots = notificationSnapshots(surfaceId: panelId)
         let panelHasUnreadNotification = hasUnreadNotification(panelId: panelId)
         let hasUnreadIndicator =
@@ -990,6 +1000,8 @@ extension Workspace {
             directoryRequiresRemoteTrust: directoryRequiresRemoteTrust ? true : nil,
             isPinned: isPinned,
             isManuallyUnread: isManuallyUnread,
+            manualUnreadMarkedAt: manualUnreadTimes?.savedMarkedAt, // (cm-128.23)
+            manualUnreadQueuedAt: manualUnreadTimes?.savedQueuedAt,
             hasUnreadIndicator: hasUnreadIndicator,
             restoredUnreadContributesToWorkspace: restoredUnreadContributesToWorkspace,
             notifications: panelNotificationSnapshots.isEmpty ? nil : panelNotificationSnapshots,
@@ -2612,8 +2624,14 @@ extension Workspace {
             )
         }
 
+        // (cm-128.23) The saved times, else the pass's launch stamp; a pane already marked or hinted (a deferred tab applied again)
+        // keeps its own. The hint is read first: marking the pane clears it, and it comes back below at its first place.
+        let launchStamp = UnreadMarkLaunchStamps.shared.stamp(for: snapshot.id)
+        let keptHintTimes = restoredUnreadPanelIndicators[panelId].map { UnreadMarkTimes(markedAt: $0.markedAt, queuedAt: $0.queuedAt) }
         if snapshot.isManuallyUnread {
-            markPanelUnread(panelId)
+            markPanelUnread(panelId, at: .restored(
+                markedAt: snapshot.manualUnreadMarkedAt, queuedAt: snapshot.manualUnreadQueuedAt, stamp: launchStamp
+            ))
         } else {
             clearManualUnread(panelId: panelId)
         }
@@ -2623,7 +2641,8 @@ extension Workspace {
                 ?? (snapshot.notifications?.isEmpty ?? true)
             restorePanelUnreadIndicator(
                 panelId,
-                contributesToWorkspaceUnread: contributesToWorkspaceUnread
+                contributesToWorkspaceUnread: contributesToWorkspaceUnread,
+                at: keptHintTimes ?? UnreadMarkTimes(at: launchStamp ?? Date()) // (cm-128.23)
             )
         } else {
             clearRestoredUnreadIndicator(panelId: panelId)
@@ -2707,10 +2726,10 @@ extension Workspace {
         }
     }
 
-    private func restoreWorkspaceManualUnread(_ isManuallyUnread: Bool) {
+    private func restoreWorkspaceManualUnread(_ isManuallyUnread: Bool, at times: UnreadMarkTimes) { // (cm-128.23) times
         guard let notificationStore = AppDelegate.shared?.notificationStore else { return }
         if isManuallyUnread {
-            notificationStore.markUnread(forTabId: id)
+            notificationStore.markUnread(forTabId: id, at: times)
         } else {
             notificationStore.clearManualUnread(forTabId: id)
         }
@@ -3439,7 +3458,19 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     var tmuxWorkspaceFlashReason: WorkspaceAttentionFlashReason? { tmuxWorkspaceFlash.reason }
     var tmuxWorkspaceFlashToken: UInt64 { tmuxWorkspaceFlash.token }
     var tmuxOverlaySelectionRevision: UInt64 = 0
-    var manualUnreadMarkedAt: [UUID: Date] = [:]
+    /// (cm-128.23) Setting a pane mark's time sets its place in ⌘⇧U's queue to the same time, and removing it removes the place, so
+    /// every writer of a mark writes both; only Send to Back moves the place alone (`setManualUnreadPlace`).
+    var manualUnreadMarkedAt: [UUID: Date] = [:] {
+        didSet {
+            for (panelId, markedAt) in manualUnreadMarkedAt where oldValue[panelId] != markedAt {
+                manualUnreadQueuedAt[panelId] = markedAt
+            }
+            manualUnreadQueuedAt = manualUnreadQueuedAt.filter { manualUnreadMarkedAt[$0.key] != nil }
+        }
+    }
+    /// A pane mark's place in ⌘⇧U's queue (cm-128.23), beside `manualUnreadMarkedAt` as a notification's `queuedAt` is beside its
+    /// `createdAt`: a place later than the marked time reads as sent back.
+    private(set) var manualUnreadQueuedAt: [UUID: Date] = [:]
     /// The sidebar-metadata sub-model (CmuxSidebar): owns the
     /// sidebar status entries, metadata blocks, log entries, progress, and
     /// git-branch / pull-request presentation state. The legacy accessors below
@@ -6437,10 +6468,11 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         return hadNotification
     }
 
-    /// (cm-128.13) Send to Back from the tab's menu: the pane's waiting notifications go to the back of the unread queue.
-    /// A pane with no notification has nothing to move, so nothing is marked (the lead, 2026-11-17: Send to Back has no
-    /// mark fallback, unlike Mark as Unread). Moves nothing on screen and opens nothing.
-    /// - Returns: whether the pane's notifications were sent back.
+    /// (cm-128.13) Send to Back from the tab's menu: the pane's waiting notifications go to the back of the unread queue, and
+    /// (cm-128.23, Tom 2026-11-30) his mark on it with them, a mark alone included. A pane with neither has nothing to move, so
+    /// nothing is marked (the lead, 2026-11-17: Send to Back has no mark fallback, unlike Mark as Unread). Moves nothing on screen
+    /// and opens nothing.
+    /// - Returns: whether the pane's notifications were sent back; `false` for a pane whose mark alone moved.
     @discardableResult
     func sendPanelToBack(_ panelId: UUID) -> Bool {
         guard let notificationStore = AppDelegate.shared?.notificationStore else { return false }
@@ -6449,17 +6481,24 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         return notificationStore.sendToBack([target]).first ?? false
     }
 
-    func markPanelUnread(_ panelId: UUID) {
+    /// - Parameter times: (cm-128.23) the new mark's two times in ⌘⇧U's queue; both now by default, as Mark as Unread sets them.
+    func markPanelUnread(_ panelId: UUID, at times: UnreadMarkTimes = .now()) {
         guard panels[panelId] != nil else { return }
         let didClearRestored = clearRestoredUnreadIndicatorState(panelId: panelId)
         let didInsertManual = manualUnreadPanelIds.insert(panelId).inserted
         guard didInsertManual || didClearRestored else { return }
-        manualUnreadMarkedAt[panelId] = Date()
+        if didInsertManual || manualUnreadMarkedAt[panelId] == nil { // (cm-128.23) a mark already set keeps its times
+            manualUnreadMarkedAt[panelId] = times.markedAt
+            manualUnreadQueuedAt[panelId] = times.queuedAt
+        }
         syncUnreadBadgeStateForPanel(panelId)
     }
 
+    /// cmux-rbf (cm-128.23): the app no longer calls this; ⌘⇧U's walk opens each mark by its own place. Kept because it is
+    /// upstream's (076abb5686, #4169) and still a requirement of `UnreadWorkspaceTargeting`; a cut would conflict at every sync.
     func preferredUnreadPanelIdForJump() -> UUID? {
-        let latestManualPanelId = manualUnreadMarkedAt
+        // (cm-128.23) The newest-placed mark: the place, which Send to Back moves.
+        let latestManualPanelId = manualUnreadQueuedAt
             .filter { manualUnreadPanelIds.contains($0.key) && panels[$0.key] != nil }
             .max { $0.value < $1.value }?
             .key
@@ -6533,17 +6572,59 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         return didRemoveUnread
     }
 
+    /// - Parameter times: the hint's two times in ⌘⇧U's queue (cm-128.23). A hint already there with the same flag keeps its own.
     func restorePanelUnreadIndicator(
         _ panelId: UUID,
-        contributesToWorkspaceUnread: Bool = true
+        contributesToWorkspaceUnread: Bool = true,
+        at times: UnreadMarkTimes = .now()
     ) {
         guard panels[panelId] != nil else { return }
-        let nextIndicator = RestoredPanelUnreadIndicator(
-            contributesToWorkspaceUnread: contributesToWorkspaceUnread
+        guard restoredUnreadPanelIndicators[panelId]?.contributesToWorkspaceUnread != contributesToWorkspaceUnread else { return }
+        restoredUnreadPanelIndicators[panelId] = RestoredPanelUnreadIndicator(
+            contributesToWorkspaceUnread: contributesToWorkspaceUnread,
+            queuedAt: times.queuedAt,
+            markedAt: times.markedAt
         )
-        guard restoredUnreadPanelIndicators[panelId] != nextIndicator else { return }
-        restoredUnreadPanelIndicators[panelId] = nextIndicator
         syncUnreadBadgeStateForPanel(panelId)
+    }
+
+    /// Moves the pane's mark, or its restored hint, to `queuedAt` (cm-128.23): Send to Back's stamp, the one writer that moves a place.
+    /// - Returns: whether the pane held a mark or a hint to move.
+    @discardableResult
+    func setManualUnreadPlace(panelId: UUID, at queuedAt: Date) -> Bool {
+        guard panels[panelId] != nil else { return false }
+        if manualUnreadPanelIds.contains(panelId), manualUnreadMarkedAt[panelId] != nil {
+            manualUnreadQueuedAt[panelId] = queuedAt
+            return true
+        }
+        guard var indicator = restoredUnreadPanelIndicators[panelId] else { return false }
+        indicator.queuedAt = queuedAt
+        restoredUnreadPanelIndicators[panelId] = indicator
+        return true
+    }
+
+    /// The pane's mark's two times (cm-128.23), or `nil` when the pane holds no mark: the one read the queue, the session file and a
+    /// move share.
+    func manualUnreadTimes(panelId: UUID) -> UnreadMarkTimes? {
+        guard manualUnreadPanelIds.contains(panelId), let markedAt = manualUnreadMarkedAt[panelId] else { return nil }
+        return UnreadMarkTimes(markedAt: markedAt, queuedAt: manualUnreadQueuedAt[panelId] ?? markedAt)
+    }
+
+    /// This workspace's marks in ⌘⇧U's queue (cm-128.23): each live pane's mark at its place, and each restored hint that counts for
+    /// the workspace at its place, each with its marked time. A hint that doesn't count (a notification read while focused) stays
+    /// out, as it stays out of the workspace's indicator.
+    func unreadQueueMarks() -> [UnreadQueueMark] {
+        var marks: [UnreadQueueMark] = []
+        for panelId in manualUnreadPanelIds where panels[panelId] != nil {
+            guard let times = manualUnreadTimes(panelId: panelId) else { continue }
+            marks.append(times.mark(on: .workspace(tabId: id, surfaceId: panelId)))
+        }
+        for (panelId, indicator) in restoredUnreadPanelIndicators
+        where indicator.contributesToWorkspaceUnread && panels[panelId] != nil && !manualUnreadPanelIds.contains(panelId) {
+            marks.append(UnreadQueueMark(target: .workspace(tabId: id, surfaceId: panelId),
+                                         queuedAt: indicator.queuedAt, markedAt: indicator.markedAt))
+        }
+        return marks
     }
 
     func clearRestoredUnreadIndicator(panelId: UUID) {
@@ -12399,7 +12480,10 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         }
         if detached.manuallyUnread {
             manualUnreadPanelIds.insert(detached.panelId)
-            manualUnreadMarkedAt[detached.panelId] = .distantPast
+            // (cm-128.23) The mark keeps its two times across the move; one with none kept joins at the back.
+            let times = detached.manualUnreadTimes ?? .now()
+            manualUnreadMarkedAt[detached.panelId] = times.markedAt
+            manualUnreadQueuedAt[detached.panelId] = times.queuedAt
         } else {
             manualUnreadPanelIds.remove(detached.panelId)
             manualUnreadMarkedAt.removeValue(forKey: detached.panelId)
@@ -16122,6 +16206,7 @@ extension Workspace: BonsplitDelegate {
                     ? (panelCustomTitleSources[panelId] ?? .user)
                     : nil,
                 manuallyUnread: manualUnreadPanelIds.contains(panelId),
+                manualUnreadTimes: manualUnreadTimes(panelId: panelId), // (cm-128.23)
                 restoredUnreadIndicator: restoredUnreadPanelIndicators[panelId],
                 promptState: panelPrompts[panelId],
                 programStatusStore: programStatusStoresByPanelId[panelId],

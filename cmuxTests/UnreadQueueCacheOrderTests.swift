@@ -167,8 +167,78 @@ final class UnreadQueueCacheOrderTests: XCTestCase {
         // B was first in the queue, so it took `base - 2 ms`: earlier than its own creation.
         let stops = UnreadQueue.stops(in: store.notifications.map(\.notificationNavigationSnapshot))
         let stopB = stops.first { $0.target == pane(b) }
-        XCTAssertEqual(stopB?.newest.wasSentBack, false)
+        XCTAssertEqual(stopB?.newest?.wasSentBack, false)
         XCTAssertEqual(order().first, b)
+    }
+
+    // MARK: Scenario 253, a stop with only a mark (cm-128.23; Tom, 2026-11-30 "Same rule", replacing R9)
+
+    /// A mark follows the notification's rule: B's pane, orange and idle, goes first on his mark alone, and not once Send to Back moved
+    /// the mark's place past when he set it. With a notification the stop is read through the notification, as `.22` built it.
+    func testAStopWithOnlyAMarkOnAWarningPaneGoesFirstUnlessSentBack() throws {
+        let fresh = UnreadQueueMark(target: pane(b), queuedAt: Date(timeIntervalSince1970: 50))
+        let markOnly = try XCTUnwrap(UnreadQueue.stops(in: [], marks: [fresh]).first)
+        XCTAssertNil(markOnly.newest)
+        XCTAssertTrue(UnreadQueueCacheOrder.warnsFirst(markOnly, in: workspace), "a stop holding only his mark was held back")
+
+        let moved = UnreadQueueMark(target: pane(b), queuedAt: Date(timeIntervalSince1970: 900), markedAt: Date(timeIntervalSince1970: 50))
+        let sentBack = try XCTUnwrap(UnreadQueue.stops(in: [], marks: [moved]).first)
+        XCTAssertFalse(UnreadQueueCacheOrder.warnsFirst(sentBack, in: workspace), "a mark Send to Back moved went first")
+
+        setClock(nil)
+        XCTAssertFalse(UnreadQueueCacheOrder.warnsFirst(markOnly, in: workspace), "control: with no clock the mark does not go first")
+        setClock(.orange)
+
+        store.replaceNotificationsForTesting([notification(surface: b, at: 200)])
+        let both = try XCTUnwrap(UnreadQueue.stops(in: store.notifications.map(\.notificationNavigationSnapshot), marks: [moved]).first)
+        XCTAssertEqual(both.mark, moved)
+        XCTAssertTrue(UnreadQueueCacheOrder.warnsFirst(both, in: workspace), "with a notification the stop is read through it")
+    }
+
+    /// The walk's order: the mark-only stop on the warning pane at 10:05 goes ahead of news at 10:01 on a pane with no warning.
+    func testAMarkOnlyStopOnAWarningPaneGoesAheadOfOlderNews() {
+        store.replaceNotificationsForTesting([notification(surface: a, at: 601)])
+        let stops = UnreadQueue.stops(
+            in: store.notifications.map(\.notificationNavigationSnapshot),
+            marks: [UnreadQueueMark(target: pane(b), queuedAt: Date(timeIntervalSince1970: 605))],
+            goesFirst: { [workspace] in UnreadQueueCacheOrder.warnsFirst($0, in: workspace) })
+        XCTAssertEqual(stops.map(\.target), [pane(b), pane(a)])
+        XCTAssertEqual(stops.map(\.goesFirst), [true, false])
+    }
+
+    /// The workspace's own pane mark, through the times it keeps: Send to Back's place moves only the place, so the mark reads sent
+    /// back and its stop no longer goes first.
+    func testAPaneMarkMovedBySendToBacksPlaceNoLongerGoesFirst() throws {
+        workspace.markPanelUnread(b)
+        workspace.manualUnreadMarkedAt[b] = Date(timeIntervalSince1970: 50)
+        func stop() throws -> UnreadQueueStop {
+            try XCTUnwrap(UnreadQueue.stops(in: [], marks: workspace.unreadQueueMarks()).first { $0.target == pane(b) })
+        }
+        XCTAssertTrue(UnreadQueueCacheOrder.warnsFirst(try stop(), in: workspace), "setup: the fresh mark goes first")
+
+        XCTAssertTrue(workspace.setManualUnreadPlace(panelId: b, at: Date(timeIntervalSince1970: 900)))
+
+        XCTAssertEqual(workspace.manualUnreadMarkedAt[b], Date(timeIntervalSince1970: 50), "Send to Back's place moved when he marked it")
+        XCTAssertFalse(UnreadQueueCacheOrder.warnsFirst(try stop(), in: workspace), "the mark Send to Back moved still goes first")
+    }
+
+    /// Scenario 253: with the hand's setting off, a stop holding only a mark on a warning pane doesn't go first either.
+    func testWithTheHandsSettingOffAMarkOnlyStopDoesNotGoFirst() throws {
+        let markOnly = try XCTUnwrap(UnreadQueue.stops(in: [], marks: [UnreadQueueMark(target: pane(b), queuedAt: Date(timeIntervalSince1970: 50))]).first)
+        XCTAssertTrue(UnreadQueueCacheOrder.warnsFirst(markOnly, in: workspace), "control: with the setting on it goes first")
+        XCTAssertFalse(UnreadQueueCacheOrder.warnsFirst(markOnly, in: workspace, showsAgentActivity: false),
+                       "the setting is off and a mark-only stop still went first")
+    }
+
+    /// A workspace-level mark and a Dock mark never go first, as before.
+    func testAWorkspaceMarkAndADockMarkNeverGoFirst() {
+        let dock = WindowDockUnreadTarget(windowId: UUID(), surfaceId: b)
+        let stops = UnreadQueue.stops(in: [], marks: [
+            UnreadQueueMark(target: .workspace(tabId: workspace.id, surfaceId: nil), queuedAt: Date(timeIntervalSince1970: 1)),
+            UnreadQueueMark(target: .windowDock(dock), queuedAt: Date(timeIntervalSince1970: 2)),
+        ])
+        XCTAssertEqual(stops.count, 2)
+        XCTAssertFalse(stops.contains { UnreadQueueCacheOrder.warnsFirst($0, in: workspace) })
     }
 
     // MARK: The seam the coordinator holds

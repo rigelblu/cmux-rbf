@@ -1,5 +1,6 @@
 import CMUXAgentLaunch
 import CmuxFoundation
+import CmuxNotifications
 import Bonsplit
 import CmuxWorkspaces
 import Darwin
@@ -291,6 +292,10 @@ extension DockSplitStore {
                 surfaceId: panelId
             ) == true
             : manualUnreadPanelIds.contains(panelId)
+        // (cm-128.23) A window Dock's mark keeps its two times in the store; a Dock that keeps its unread state locally saves none.
+        let manualUnreadTimes = scope == .global && isManuallyUnread
+            ? notificationStore?.windowDockUnreadTimes[WindowDockUnreadTarget(windowId: workspaceId, surfaceId: panelId)]
+            : nil
 
         let terminalSnapshot: SessionTerminalPanelSnapshot?
         let browserSnapshot: SessionBrowserPanelSnapshot?
@@ -497,6 +502,8 @@ extension DockSplitStore {
             directoryIsTrustedRemoteReport: transfer?.directoryIsTrustedRemoteReport,
             isPinned: tab?.isPinned ?? transfer?.isPinned ?? false,
             isManuallyUnread: isManuallyUnread,
+            manualUnreadMarkedAt: manualUnreadTimes?.savedMarkedAt, // (cm-128.23)
+            manualUnreadQueuedAt: manualUnreadTimes?.savedQueuedAt,
             listeningPorts: [],
             ttyName: transfer?.ttyName,
             terminal: terminalSnapshot,

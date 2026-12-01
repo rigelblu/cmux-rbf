@@ -186,6 +186,78 @@ struct RemoteTmuxNotificationLifecycleTests {
         #expect(targeting.cacheWarnsFirst(stop), "the remote tmux pane was passed over: its clock is on the container")
     }
 
+    /// cm-128.23 (Scenario 251, the store's half): a remote tmux pane's mark is kept under its container panel while its notification
+    /// names the inner surface; Send to Back groups them through the real owning panel, as the walk does, so the pane goes back as one
+    /// stop at the mark's earlier place, ahead of a pane that joined after the mark and before the notification.
+    @Test
+    func sendToBackGroupsARemoteTmuxPanesMarkAndNotificationAsOneStop() throws {
+        TerminalNotificationStore.shared.clearAll()
+        let harness = try Harness()
+        defer { harness.tearDown() }
+        try harness.publishSinglePane()
+        let store = TerminalNotificationStore.shared
+
+        let sessionMirror = try #require(harness.workspace.remoteTmuxSessionMirror)
+        let containerPanelID = try #require(sessionMirror.panelIdByWindow[2])
+        let mirror = try #require(harness.workspace.remoteTmuxWindowMirror(forPanelId: containerPanelID))
+        let innerSurfaceID = try #require(mirror.panel(forPane: 4)).id
+        #expect(innerSurfaceID != containerPanelID, "control: the inner surface is not the container")
+        let otherTab = UUID(), otherSurface = UUID()
+        func note(_ tab: UUID, _ surface: UUID, _ seconds: TimeInterval) -> TerminalNotification {
+            TerminalNotification(
+                id: UUID(), tabId: tab, surfaceId: surface, title: "t", subtitle: "", body: "",
+                createdAt: Date(timeIntervalSince1970: seconds), queuedAt: Date(timeIntervalSince1970: seconds), isRead: false, isPutBack: false)
+        }
+        let onInner = note(harness.workspace.id, innerSurfaceID, 100)
+        let other = note(otherTab, otherSurface, 70)
+        store.replaceNotificationsForTesting([onInner, other])
+        harness.workspace.markPanelUnread(containerPanelID)
+        harness.workspace.manualUnreadMarkedAt[containerPanelID] = Date(timeIntervalSince1970: 50)
+
+        store.sendToBack([.workspace(tabId: harness.workspace.id, surfaceId: innerSurfaceID),
+                          .workspace(tabId: otherTab, surfaceId: otherSurface)], now: Date(timeIntervalSince1970: 1_000))
+
+        let innerStamp = try #require(store.notifications.first { $0.id == onInner.id }?.queuedAt)
+        let otherStamp = try #require(store.notifications.first { $0.id == other.id }?.queuedAt)
+        #expect(innerStamp < otherStamp, "the remote tmux pane split into a mark stop and a news stop")
+        #expect(harness.workspace.manualUnreadQueuedAt[containerPanelID] == innerStamp, "the container's mark took the pane's stamp")
+    }
+
+    /// Review finding 2 (cm-128.23): ⌘⌃U on inner surface S2 takes the container's mark, which joins S1's stop (the earlier one).
+    /// That stop goes back for the mark, but S1's notification was not sent and keeps its place.
+    @Test
+    func sendToBackOnOneInnerSurfaceLeavesItsSiblingsNotificationWhereItWas() throws {
+        TerminalNotificationStore.shared.clearAll()
+        let harness = try Harness()
+        defer { harness.tearDown() }
+        try harness.publishSinglePane()
+        harness.splitMakingPaneFiveActive()
+        let store = TerminalNotificationStore.shared
+
+        let sessionMirror = try #require(harness.workspace.remoteTmuxSessionMirror)
+        let containerPanelID = try #require(sessionMirror.panelIdByWindow[2])
+        let mirror = try #require(harness.workspace.remoteTmuxWindowMirror(forPanelId: containerPanelID))
+        let s1 = try #require(mirror.panel(forPane: 4)).id
+        let s2 = try #require(mirror.panel(forPane: 5)).id
+        #expect(s1 != s2 && s1 != containerPanelID && s2 != containerPanelID, "control: two inner surfaces of one container")
+        func note(_ surface: UUID, _ seconds: TimeInterval) -> TerminalNotification {
+            TerminalNotification(
+                id: UUID(), tabId: harness.workspace.id, surfaceId: surface, title: "t", subtitle: "", body: "",
+                createdAt: Date(timeIntervalSince1970: seconds), queuedAt: Date(timeIntervalSince1970: seconds), isRead: false, isPutBack: false)
+        }
+        let onS1 = note(s1, 600), onS2 = note(s2, 605)
+        store.replaceNotificationsForTesting([onS2, onS1])
+        harness.workspace.markPanelUnread(containerPanelID)
+        harness.workspace.manualUnreadMarkedAt[containerPanelID] = Date(timeIntervalSince1970: 500)
+
+        store.sendToBack([.workspace(tabId: harness.workspace.id, surfaceId: s2)], now: Date(timeIntervalSince1970: 1_000))
+
+        #expect(store.notifications.first { $0.id == onS1.id }?.queuedAt == Date(timeIntervalSince1970: 600),
+                "S1's notification went to the back with S2's, unsent")
+        #expect(store.notifications.first { $0.id == onS2.id }?.queuedAt == Date(timeIntervalSince1970: 1_000), "control: S2's went back")
+        #expect(harness.workspace.manualUnreadQueuedAt[containerPanelID] != Date(timeIntervalSince1970: 500), "control: the mark went back")
+    }
+
     @Test
     func projectedPaneNotificationStoresOpensAndPreservesRecoverableRoute() throws {
         TerminalNotificationStore.shared.clearAll()
