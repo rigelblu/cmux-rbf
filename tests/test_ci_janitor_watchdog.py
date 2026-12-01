@@ -150,23 +150,46 @@ class WatchdogStepTests(unittest.TestCase):
         self.assertIn(TITLE, create)
         self.assertIn("unknown", self.body_of(create))
 
+    def test_an_unreadable_roster_files_nothing_before_the_unread_bound(self) -> None:
+        # cmux#51120: GitHub's runner listings timed out and a 2816 s snapshot was filed "starved" while 2215
+        # runners on the label were online.
+        for kwargs in ({"roster_fail": True}, {"route_token": ""}):
+            done = self.run_step(age_seconds=2816, **kwargs)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(self.issue_writes("create"), [])
+            self.assertEqual(self.issue_writes("comment"), [])
+            self.assertIn(f"Runner roster unread: {LABEL}", done.stdout)
+
     def test_no_routing_token_keeps_the_alert_and_names_the_roster_unknown(self) -> None:
         done = self.run_step(route_token="")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         [create] = self.issue_writes("create")
         self.assertIn("no routing token was minted", self.body_of(create))
 
-    def test_a_hosted_sweep_label_reads_no_roster_and_names_the_variable(self) -> None:
-        # Since cmux#47877 the sweep runs on GitHub-hosted ubuntu-24.04 by default. No self-hosted runner
-        # carries that label, so a roster read would always say starved; the alert names the variable instead.
-        done = self.run_step(label="ubuntu-24.04", repo_runners=[runner(1)])
+    def test_a_jit_sweep_label_reads_no_roster_and_names_the_variable(self) -> None:
+        # The sweep runs on the one-job repair VM cmux-gcp-repair-jit-x64 by default (GitHub-hosted Ubuntu starts
+        # nothing in manaflow-ai). A JIT label has no standing roster: the scaler mints a VM per queued job, so an
+        # idle roster read would always say starved; the alert names the variable instead.
+        done = self.run_step(label="cmux-gcp-repair-jit-x64", repo_runners=[runner(1)])
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertEqual([call for call in self.calls() if call["args"][:1] == ["api"] and "runner" in call["args"][1]], [])
         [create] = self.issue_writes("create")
         body = self.body_of(create)
-        self.assertIn("Runner label starved: ubuntu-24.04", create)
-        self.assertIn("CI_QUEUE_JANITOR_ON_FLEET=1", body)
+        self.assertIn("Runner label starved: cmux-gcp-repair-jit-x64", create)
+        self.assertIn("one-job JIT label", body)
+        self.assertIn("dispatched one real sweep with `on_fleet=true`", body)
         self.assertNotIn("roster", body)
+        # It recovers, not just reports: one real sweep on the fleet label (no repository variable to flip).
+        dispatches = [call["args"] for call in self.calls() if call["args"][:2] == ["workflow", "run"]]
+        self.assertEqual(dispatches, [["workflow", "run", "ci-queue-janitor.yml", "--ref", "main",
+                                       "-f", "on_fleet=true", "-f", "dry_run=false"]])
+
+    def test_a_stale_fleet_sweep_dispatches_nothing(self) -> None:
+        done = self.run_step(repo_runners=[runner(1, status="offline")])
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual([call for call in self.calls() if call["args"][:2] == ["workflow", "run"]], [])
+        [create] = self.issue_writes("create")
+        self.assertIn("without `on_fleet`", self.body_of(create))
 
     def test_a_fresh_snapshot_reads_no_roster_and_files_nothing(self) -> None:
         done = self.run_step(age_seconds=60, repo_runners=[runner(1)])

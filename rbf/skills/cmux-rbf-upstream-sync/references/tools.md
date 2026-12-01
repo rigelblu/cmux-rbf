@@ -15,14 +15,22 @@ They were written for `cm-142`, so their comments quote that sync's brief. "Scen
 
 # 🔵⋯ Plan the resolution (step 7)
 - **`classify.py`** — turns `$SYNC_T/conflicts-real.txt` into `$SYNC_T/resolution-ledger.tsv`, one path row each with a proposed strategy, plus `classify-detail.tsv` with the evidence for each. It reads `SYNC_MEASURE`, the `measure.sh` folder for this `PRE` and `UP`
-- **`partition.py`** — splits the resolver paths into disjoint sets, one resolver each, into `$SYNC_T/sets/`. Its `SETS` are `cm-142`'s: write this sync's before running it. It also reads step 5's `$SYNC_T/bonsplit/conflicts.txt`
+- **`partition.py`** — splits the resolver paths into disjoint sets, one resolver each, into `$SYNC_T/sets/`. Its `SETS` are `cm-142`'s: write this sync's before running it. It also reads step 5's `$SYNC_T/bonsplit/conflicts.txt`, which it opens whether or not step 5 ran: write it empty when the Bonsplit pin didn't move (#cm-148.1)
+
+# 🔵⋯ Resolve the catalog (step 8) (#cm-148.1)
+- **`catalog-splice.py [--git-dir D] [--base B] [--pre P] [--up U] [--path P] [--out F] [--on-both-changed POLICY] [--on-outside POLICY]`** — merges `Resources/Localizable.xcstrings` (or the catalog `--path` names) as text, one key at a time, instead of region by region (git fuses different entries into shared skeletons there). Defaults come from `SYNC_GIT_DIR`, `BASE`, `PRE`, `UP`; it writes `$SYNC_W/<--path>`, the same catalog it read, never a fixed one. Run it with `python3 -I`, in place of resolving the file's conflict regions (#cm-148.1)
+  - Starts from `PRE`'s file and keeps every byte outside the entries it touches. Compares each key's parsed value three-way against `BASE`: an upstream add goes in beside the key that precedes it in `UP`'s file; an upstream change the fork didn't make replaces the entry text; an upstream delete of an entry the fork didn't change removes it. Never a JSON serializer
+  - **Two stops, each with a way through** (#cm-148.1). A key both sides touched in conflicting ways (changed or added differently, or one deleted and the other changed) is listed and the run exits 3 with nothing written; upstream text outside `"strings"` (`version`, `sourceLanguage`) that differs between `BASE` and `UP` exits 2, since the script would drop it. The message names the flag to re-run with: `--on-both-changed` and `--on-outside`, each `stop` (default), `keep-pre` (the fork's text) or `take-up` (upstream's). The other two print every key or top-level part they decided; hand-edit the result after where neither side is right
+  - Prints `added=… changed_json=… changed_text=… deleted=… both_changed=…`, then each changed, deleted and both-changed key. Read a different count as a finding, not as a script to adjust (`cm-148`: 64, 4, 4, 1, 0)
+  - Checks its own output before writing it: the text parses, no key repeats at any level, no expected key is missing or extra, every key holds the value the rules give it. On a failure it exits 1 and writes nothing; on success it writes a temp file beside `--out` and renames it over. It refuses a `PRE` file it can't write back byte for byte (exit 2) (#cm-148.1)
+  - It reads three git blobs and writes one file; it needs no build
 
 # 🔵⋯ Instruments, after the merge (step 10)
 - **`run-instruments.sh <merged-rev | tree>`** — runs the instruments below on one revision and writes a summary, one line per check: PASS, FAIL, CHECK (a person reads the list) or NOT RUN
   - Run it unedited. Its checks keep `cm-142`'s scenario numbers. What the commits give, it works out from them: the fork's pre-sync ghostty commit, the catalog count, `PRE`'s pruned-text count, the workflow files the merge should hold (upstream's, minus the fork's deletions since `$BASE`, plus its additions)
   - What a sync decides, it reads from files. The marker list S8 checks is [`references/fork-markers.txt`](fork-markers.txt): add the markers of the features shipped since the last sync. The lists this sync's own scenarios wrote for S19 are named one per line in `$SYNC_T/s19-lists.txt`, empty when there are none: a name, `s33-incoming`, reads `$SYNC_T/s33-incoming.txt`, and `#` lines are comments. Without that file S19 is NOT RUN
   - S9 expects exactly upstream's workflow files, minus the fork's deletions since `$BASE`, plus its additions. A file both sides renamed differently fails it by one: check the merge kept the fork's name
-  - It reads step 1's moved map and step 10's line lists from `$SYNC_T`, and stops when the moved map isn't there
+  - It reads step 1's moved map and step 10's line lists from `$SYNC_T`, and stops when the moved map isn't there. S19 audits `s43-ghostty-doubled.txt` and `s44-ghostty-readded.txt`: when step 4 was skipped because the ghostty pin didn't move, write those two and `s43-ghostty-both.txt` empty (#cm-148.1)
   - `RI_OUT` moves its output folder. `RI_SKIP="S3 S14"` skips those scenarios' real runs. `RI_RESULTS` (default `$SYNC_T/tests/merge`) and `RI_PKG` (default `$SYNC_T/packages/merge`) name the test results S24 reads
   - `SYNC_GHOSTTY_WT` names the ghostty worktree its two ghostty checks read, and `SYNC_GHOSTTY_BRANCH` the branch there (default `$SYNC_ID-ghostty`). Without `SYNC_GHOSTTY_WT` both are NOT RUN
   - `SYNC_S4_TRIAGE` names this sync's triage of the caller sweep's lost callers (default `$SYNC_T/triage/s4-triage.py`, where `cm-142` kept its). `S4-explained` is NOT RUN when that file doesn't exist
@@ -33,6 +41,8 @@ They were written for `cm-142`, so their comments quote that sync's brief. "Scen
 - **`doubled-blocks.py`** — blocks that appear more often after the merge than on the side that added them: both sides added the same lines in different places, and a three-way merge keeps both
 - **`fork-caller-sweep.py`** — every file the fork added still exists, at its path or its moved path, is still in its targets, and still has its callers
 - **`ledger-audit.py`** — the ledger accounts for every conflicted path and every listed line, with nothing open or unchecked
+  - Write each row's `state` as `done`: any other value counts as open (`resolved` read as `open: 22` on `cm-148`) (#cm-148.1)
+  - A `rule` row's `checks:` list names bare S-numbers: `checks: S3 S8 S14`. Its pattern stops at the first `-`, so `checks: S3 S3-e S8` silently drops `S8`. Never write `S3-e`: `S3` already covers it (#cm-148.1)
 - **`l10n-keys.py`** — every (key, locale) pair on `PRE` exists on the merge. **`l10n-explained.py`** sorts the lost ones into upstream's own deletions and the rest
 - **`relay-allowlist.py`** — the remote relay's allowlist on the merge equals upstream's, so no fork command gets through
 - **`default-chords.py`** — no new default shortcut collides with a fork shortcut

@@ -3,7 +3,8 @@
 # (escape `.` and `(`). A line starting `# ` (a space after the hash) is a comment; a marker may start with `#`.
 # Hand-picked, not built from every `cm-N` tag: that flagged 37 more vanished lines on cm-142's tree, the 2 traced
 # were reformatting, and S3 already checks every fork line (cm-97.2, Tom, 2026-11-29). Before a sync, add the
-# markers of the features shipped since the last one, the ones a merge must not drop. These are cm-142's.
+# markers of the features shipped since the last one, the ones a merge must not drop. The first block is cm-142's;
+# the block after it is cm-148's (#cm-148.1).
 cmux-rbf: pruned upstream text
 #cm-106
 #cm-128\.3
@@ -21,3 +22,9 @@ cm-136\.9
 cm-126\.15
 Send to Back of Unread Queue
 newest notification back
+# Added by cm-148 (#cm-148.1): shipped since cm-142's sync. Lines each marker holds on 35bf9c8edfed over Sources Packages CLI
+# cmuxTests Resources: cm-142\.1 458, cm-128\.21 87, cm-128\.22 27, cm-146 4.
+cm-142\.1
+cm-128\.21
+cm-128\.22
+cm-146

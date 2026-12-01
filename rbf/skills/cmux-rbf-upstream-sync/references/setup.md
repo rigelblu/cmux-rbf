@@ -8,13 +8,13 @@ echo "$(jj --ignore-working-copy -R $SYNC_W op log --no-graph -n 1 -T 'id.short(
 ```
 
 # 🔵⋯ The sync's workspace
-Make it as `follow-repo-worktree-guardrails` says, at `$SYNC_W`, with the bookmark `tom-rigelblu/$SYNC_ID`. Then:
+Make it as `follow-repo-worktree-guardrails` says, at `$SYNC_W`, on `$PRE`, with the bookmark `tom-rigelblu/$SYNC_ID` on its empty `@` (#cm-148.1). Then:
 ```sh
 jj -R $SYNC_W config set --workspace ui.conflict-marker-style git   # git's three-way markers, this workspace only
 make -C $SYNC_W help | grep 'current build-id'                       # $SYNC_ID
 ```
-- **Keep the bookmark on the line's tip.** Otherwise a merge commit's nearest bookmarked ancestor is `main`, and `dev.sh` builds into `main`'s slot
-- **Its `ghostty` links to the sync's ghostty worktree** (below), not to the shared checkout
+- **Keep the bookmark on the line's tip.** Otherwise a merge commit's nearest bookmarked ancestor is `main` (or the base line's own bookmark), and `dev.sh` builds into that slot and quits the app running there. Step 6 makes the merge from this workspace's own `@`, so the bookmark sits on it (#cm-148.1)
+- **Its `ghostty` links to the sync's ghostty worktree** (below), not to the shared checkout. When step 4 is skipped because the ghostty pin didn't move, there is no such worktree: link the shared checkout, as `cm-148` did (#cm-148.1)
 
 # 🔵⋯ The pre-sync control
 ```sh
@@ -26,7 +26,7 @@ make -C $C help BUILD_ID=$SYNC_ID-control | grep 'current build-id'
 ```
 - `jj workspace add` never takes `--ignore-working-copy`: on 2026-11-16 that made a workspace on the root commit, with no files
 - `jj workspace add` leaves `ghostty` as an empty folder, so remove it before the link
-- Pass `BUILD_ID=$SYNC_ID-control` on every `make` line in `$C`: the nearest bookmark under `$PRE` is `main`
+- Pass `BUILD_ID=$SYNC_ID-control` on every `make` line in `$C`: the nearest bookmark under `$PRE` is `main`, or the base line's own bookmark when `$PRE` is a bookmarked line (`cm-148`: `tom-rigelblu/cm-97.3`) (#cm-148.1)
 - It links the shared ghostty checkout because `$PRE` records that checkout's commit, so it builds against it and never changes it
 
 # 🔵⋯ The upstream control
@@ -37,6 +37,13 @@ git -C $U checkout --detach "$UP"
 git -C $U submodule update --init --recursive
 cd $U && ./scripts/reload.sh --tag $SYNC_ID-upstream
 ```
+- **Reuse the last sync's clone and its warm DerivedData slot** when one exists, which saves a full upstream build (#cm-148.1). Move the clone to `$UP`, then build with upstream's `reload.sh` pointed at the warm slot, and `--build-only` so it never replaces a running app:
+  ```sh
+  U=<the last sync's clone>                                   # cm-148: /Volumes/tom-ssd/tmp/cm-142/upstream-clone
+  git -C $U fetch --no-tags --no-recurse-submodules $SYNC_GIT_DIR "$UP" && git -C $U checkout --detach "$UP" && git -C $U submodule update --init --recursive
+  cd $U && CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag $SYNC_ID-upstream --build-only --no-global-cli-links --derived-data <the warm slot>   # cm-148: $HOME/Library/Developer/Xcode/DerivedData/cmux-cm-142-upstream
+  ```
+  Upstream has no `Makefile`, so its tests run by a direct `xcodebuild` line. Export a writable `GOPATH` first (*Set up*)
 - A separate clone: it reads the shared repo's objects through `--shared` and writes only under `$U`, plus upstream's own DerivedData folder
 - It has no fork tooling, so none of `rbf/AGENTS.md`'s landmine guards apply to it. Expect to set `CMUX_DEV_BACKEND_MODE=local` yourself
 - Build it first, unconditionally: it decides whether the target is a state to merge at all

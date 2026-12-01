@@ -68,6 +68,7 @@ scripts/review-history.py cluster --cache review-history.jsonl > clusters.md
   in.** "Add translations for every catalog locale" is the single most repeated fix in the
   history (#13302, #15677, #16669, #20066 and dozens more). The
   [localization skill](skills/cmux-localization/SKILL.md) has the procedure.
+  <!-- cmux-rbf: pruned upstream text — upstream #56383 (2733a36a3e) says English and Japanese only, with the `localization-fill` workflow filling the rest on main. No bot or CI runs here, so every supported locale is filled by hand. `python3 scripts/localization_catalog.py check --strict` proves only the nine macOS locales (`LOCALES`) of the `.xcstrings` catalogs; the catalog's other locales and `web/messages/` are read by a person, and `./scripts/localize-changes` checks just the web keys a change touches. Reject this hunk on upstream sync. -->
 - **No English copied into other locales as a placeholder** (#13300), and no hard-coded English in
   CLI usage text, JSX or alerts (#13389, #13319).
 - **Read the translation as a speaker would.** Bots caught ungrammatical Italian, a wrong Arabic

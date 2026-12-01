@@ -26,7 +26,8 @@ import verification_receipt as receipt
 # ownership in the existing scripts; local and CI use this one recipe list.
 CHECKS = (
     ("xcstrings", "static_analysis", "XCStrings structure", ["python3", "scripts/lint-xcstrings.py"]),
-    ("localization", "static_analysis", "Localization parity", ["python3", "scripts/localization_catalog.py", "check"]),
+    # cmux-rbf: changed on purpose (#cm-148.1): upstream #56383 made plain `check` skip seven of the nine macOS locales (a bot fills them on main); this fork has no bot, so the front door keeps checking all nine with `--strict`, as it did before the sync.
+    ("localization", "static_analysis", "Localization parity", ["python3", "scripts/localization_catalog.py", "check", "--strict"]),
     ("localization-defaults", "static_analysis", "Swift defaultValue parity", ["python3", "scripts/localization_defaults.py"]),
     ("project-tests", "tests", "Project normalizer tests", ["python3", "tests/test_normalize_pbxproj.py"]),
     ("project", "static_analysis", "Xcode project normalization and version", ["bash", "scripts/check-pbxproj.sh"]),

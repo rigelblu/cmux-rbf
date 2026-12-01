@@ -1,3 +1,4 @@
+import CmuxWorkspaces
 import Foundation
 
 extension TabManager {
@@ -12,31 +13,40 @@ extension TabManager {
         deferBrowserPanels: Bool = false
     ) -> [[UUID: UUID]] {
         let pairs = restoredSessionWorkspacePairs(from: snapshot)
-        var workspacesByOriginalId: [UUID: Workspace] = [:]
-        for pair in pairs {
-            if let originalId = pair.snapshot.workspaceId {
-                workspacesByOriginalId[originalId] = pair.workspace
-            }
-        }
-        return pairs.map { pair in
+        let resolver = DockSourceWorkspaceResolver(
+            originalWorkspaceIds: pairs.map(\.snapshot.workspaceId)
+        )
+        return pairs.enumerated().map { dockOwnerIndex, pair in
             guard let dockSnapshot = pair.snapshot.dock,
                   let dockSplit = pair.workspace.dockSplit else { return [:] }
             return dockSplit.restoreSessionSnapshot(
                 dockSnapshot,
                 excludingStableIdentities: excludingStableIdentities,
                 deferBrowserPanels: deferBrowserPanels,
-                sourceWorkspaceResolver: { workspacesByOriginalId[$0] }
+                sourceWorkspaceResolver: { sourceWorkspaceId in
+                    resolver.workspaceIndex(
+                        sourceWorkspaceId: sourceWorkspaceId,
+                        dockOwnerIndex: dockOwnerIndex
+                    ).map { pairs[$0].workspace }
+                }
             )
         }
     }
 
-    func restoredSessionWorkspace(
-        originalId: UUID,
+    /// Resolves a window Dock panel's persisted source workspace ID to a
+    /// restored workspace. Built once per window Dock restore, so each panel
+    /// lookup is constant time.
+    func restoredSessionWorkspaceResolver(
         from snapshot: SessionTabManagerSnapshot
-    ) -> Workspace? {
-        restoredSessionWorkspacePairs(from: snapshot).first {
-            $0.snapshot.workspaceId == originalId
-        }?.workspace
+    ) -> (UUID) -> Workspace? {
+        let pairs = restoredSessionWorkspacePairs(from: snapshot)
+        let resolver = DockSourceWorkspaceResolver(
+            originalWorkspaceIds: pairs.map(\.snapshot.workspaceId)
+        )
+        return { originalId in
+            resolver.workspaceIndex(sourceWorkspaceId: originalId)
+                .map { pairs[$0].workspace }
+        }
     }
 
     private func restoredSessionWorkspacePairs(
