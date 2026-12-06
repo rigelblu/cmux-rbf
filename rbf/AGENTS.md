@@ -195,7 +195,7 @@ Its first check wants our `CURRENT_PROJECT_VERSION` to be greater than the build
 ### 🟣⋯ Known base reds in `make test-packages` and `make test`
 The `cm-142` merge's full runs (2026-11-23) added no new red: every test that failed on the merge also failed on the pre-sync tree, or, for a test only upstream has, at upstream's pin (*Upstream's own reds* below). `make test-packages` passed 15 of 16 packages with 3 tests skipped by name; the one red is Bonsplit's `SurfaceCaptionChromeTests.transparentStyleMeasuresAgainstTheHostChromeItReveals`, a base red in Dark appearance. `check-package-resolved-policy.py` is red too (see *A green result exists only if you personally produced it*).
 
-The `cm-148` merge (`c3151a44e605`, upstream `c17c53f99a0d`) added none either. Its 55 test batches (2026-12-01, run again on the landed tree 2026-12-05) failed 76 tests besides one flake: 74 also fail on the pre-sync tree, and 2 are upstream's own, failing at its pin. Three of upstream's red classes turned green, dropped below (#cm-148.1).
+The `cm-148` merge (`c3151a44e605`, upstream `c17c53f99a0d`) added none either. Its first run (2026-12-01, 54 batches) failed 78 tests: 74 also fail on the pre-sync tree, 2 are upstream's own, failing at its pin, and 2 passed when run alone (flakes). The run on the landed tree (2026-12-05, 55 batches) failed the same 76 and one more flake. Three of upstream's red classes turned green, dropped below (#cm-148.1).
 
 **The names below are a small part of the base reds:** the `cm-142` sync's pre-sync run of the app tests had 160 failures (2026-11-23). More are named in `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`: `rg -nF '<test name>' rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`. Call a red new only after it passes on the base.
 
@@ -205,7 +205,7 @@ Each fails the same way on the pre-sync tree `ee0dc596698f`:
 - `cmux-unit`, `AgentNotificationSourceLineTests.hookClassifierTokensStillChooseTheirCategories`, the seven cases other than Claude's "Completed": the title is `Claude Code` or `Codex` where the test expects `<Agent> · <kind>`. The CLI's draft carries the bare title on both trees; the app's banner title is a separate path
 - `make test-packages` skips three more by name, each with its reason: `RBF_PACKAGE_TEST_SKIPS` in `rbf/scripts/lib/rbf-package-tests.sh`
 
-Upstream's own reds: each fails the same way at an upstream pin, `3167a90f59ad` or, for the two marked, `c17c53f99a0d`, and the fork carries no edit for it (the ruling in `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`, *The rulings a sync must keep*):
+Upstream's own reds: each fails the same way at an upstream pin, `3167a90f59ad` or, for the two marked, `c17c53f99a0d`, and the fork carries no edit for it (the ruling in `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md`, the `cm-142` sync's *The rulings a sync must keep*):
 - `cmux-unit`, `ComputerUseUXTests.permissionRefreshSurvivesHelperSocketReplacement` (`cmuxTests/ComputerUseUXTests+PermissionRefresh.swift:79`, `permissionStatusIsKnown` is false)
 - `cmux-unit`, `BrowserDeveloperToolsVisibilityPersistenceTests.testDetachedInspectorChordedCloseTabClosesInspectorWithoutClosingBrowserPanel` (`cmuxTests/BrowserConfigTests.swift:3676`, "Timed out waiting for detached DevTools close resolution", then `:3686` and `:3691`)
 - `cmux-unit`, `CloudSCPIntegrationTests.transferUsesRealSFTPAndChecksTheHostKey` (`c17c53f99a0d`): `tests/test_vm_scp.py:200` exits 1, since upstream `#59849`

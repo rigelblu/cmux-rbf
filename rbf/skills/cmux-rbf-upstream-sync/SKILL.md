@@ -24,7 +24,7 @@ Each sync is its own feature, with its own brief, run through the session lifecy
 # 🔵⋯ Before the first step
 - Read `references/what-to-keep.md` whole: what each fork feature needs kept, and the last sync's rulings. Its newest *Where the next sync starts* says where this one starts
 - Read `rbf/AGENTS.md`'s *Build landmines*, *Traps a build, test or install run hits* and *Known base reds*
-- **Ask Tom, this sync, for each word that widens what you may do:** push, PR, merge, the GitHub Actions setting, the merge-commit settings exception, and any install into his everyday app. A yes from an earlier sync doesn't carry over
+- **Ask Tom, this sync, for each word that widens what you may do:** push, PR, merge, the GitHub Actions setting, and any install into his everyday app. A yes from an earlier sync doesn't carry over
 - **GitHub Actions is off for `rigelblu/cmux-rbf` before any push,** and stays off until `rbf/scripts/disarm-workflows.py` has run on the sync's line (Tom, 2026-11-16). Save the setting before changing it: `gh api repos/rigelblu/cmux-rbf/actions/permissions > $SYNC_T/policy-actions-before.json`
 - **Fetch narrowly, never `jj git fetch` of `origin`,** which deletes merged branches and abandons their commits
   - `git --git-dir=$SYNC_GIT_DIR fetch --no-tags origin main`
@@ -119,7 +119,7 @@ A step that fails stops before it writes. `references/tools.md` says what each t
       ```
     - then `run-instruments.sh $MERGED` again, for S24: every fork feature's tests still exist and still run. A fork test class with no result in either tree fails it, unless a ledger rule row naming S24 says why
 12. **Run the fork's own checks.** Each feature section of `references/what-to-keep.md` names what to check after a sync; `python3 -I $SYNC_TOOLS/what-to-keep-sweep.py rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md <the control workspace> $SYNC_W` runs every `rg` command it gives in both trees and marks each count that differs (#cm-148.1). Also the three checks nothing runs for you (`rbf/AGENTS.md`, *A green result exists only if you personally produced it*), `python3 rbf/scripts/audit-workflows.py <merge>` (must pass), and the three copies of the fork's Claude hook settings
-13. **Carry state across.** Stage workspaces in the control app, carry them into the merge's app and back: `copy-id-state.sh`, then `compare-state.py`. Save groups with the global `--id-format both` (without it the list holds refs only, and the group half of the compare can't fail), and read them window by window with `--window`: `workspace-group list` reads only the caller's window, so one read compares two different windows' groups (`cm-148`'s first read reported 4 differences that weren't). `cm-148`'s driver, with its unread-mark check and that check's negative control, is `/Volumes/tom-ssd/tmp/cm-148/tools-frozen/S18c.zsh` and `S18c-negative.zsh`; it names `cm-148` throughout, so copy it and rename (#cm-148.1)
+13. **Carry state across.** Stage workspaces in the control app, carry them into the merge's app and back: `copy-id-state.sh`, then `compare-state.py`. Save groups with the global `--id-format both` (without it the list holds refs only, and the group half of the compare can't fail), and read them window by window with `--window`: `workspace-group list` reads only the caller's window, so one read compares two different windows' groups (`cm-148`'s first read reported 4 differences that weren't). `cm-148`'s driver, with its unread-mark check and that check's negative control, is `/Volumes/tom-ssd/tmp/cm-148/tools-frozen/S18c.zsh` and `S18c-negative.zsh`, kept only as long as that evidence folder is; it names `cm-148` throughout, so copy it and rename (#cm-148.1)
 14. **Review cold.** A code review, a scope check and a brief reconcile, each by an agent that didn't resolve
 15. **Build Release.** `RBF_KEEP_PREVIOUS=1 rbf/scripts/install-rbf.sh --dogfood --build-only` builds, stages and signs what his install will, and never touches his app
 16. **Dogfood.** Tom runs `RBF_KEEP_PREVIOUS=1 make install-dogfood` himself, at a pause: it quits `cmux RBF (dogfood)` and every shell and agent in it. `bash rbf/scripts/restore-rbf-install.sh "<kept folder>"` puts the old build and its state back
@@ -133,7 +133,7 @@ A step that fails stops before it writes. `references/tools.md` says what each t
 
 # 🔵⋯ Tests during a sync
 - Follow the host protocol in `rbf/AGENTS.md`, *Traps a build, test or install run hits*: one unit-test host serves every session. Ask the live sessions for a window before a long run
-- `run-tests.sh` waits for any live test run or running dev app, tagged or not, refuses a `make … test` with no `-C` whose folder builds another build-id, scrubs the tab's `CMUX_*`, `cmux_*`, `HERDR_*` and `CLAUDE_*`, and bounds each batch at 20 minutes (#cm-148.1)
+- `run-tests.sh` waits for any live test run or running dev app, tagged or not, refuses a `make … test` that would run in any folder but `$SYNC_W` or the control, scrubs the tab's `CMUX_*`, `cmux_*`, `HERDR_*` and `CLAUDE_*`, and bounds each batch at 20 minutes (#cm-148.1)
 - Builds start under `taskpolicy -c utility`. Tests run at default priority: utility QoS fails Swift yield-based waits, which reads as new failures
 
 # 🔵⋯ After landing

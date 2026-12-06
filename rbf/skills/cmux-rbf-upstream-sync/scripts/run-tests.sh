@@ -5,7 +5,7 @@
 # Runs <command …> in the cmux tab "cm-142 tests" (surface in the workspace "cm-142 | sync with upstream",
 # an Aqua session: Xcode's test launcher fails from a Background shell like this agent's), and waits:
 #   1. for `make … test` / `xcodebuild test`: the host check must print 0, else wait and check again; a dev app
-#      counts, tagged or not. A `make … test` with no -C stops unless the caller's folder builds $SYNC_ID
+#      counts, tagged or not. A `make … test` stops unless make would run in $SYNC_W or $SYNC_T/control-ws
 #   2. the command runs from the caller's cwd, with PATH and the three kept CMUX_* passed through, after
 #      unsetting every other CMUX_*, cmux_*, HERDR_*, CLAUDE_* and CLAUDECODE (tools/scrub-env.zsh)
 #   3. bounded: RUN_TIMEOUT_MIN minutes (default 20), then the process group is stopped, exit 124
@@ -43,20 +43,36 @@ host_busy() {
 needs_host=0
 for a in "$@"; do [ "$a" = test ] && needs_host=1; done
 
-# A `make … test` with no -C runs in the caller's folder, which builds that folder's build-id. On 2026-12-01 a
-# mutation run from Tom's default checkout (build-id cm-146) tested his tree and passed under the mutation
-# (cm-148, skill fix 12). So with no -C, the folder's build-id must be $SYNC_ID.
-if [ "$1" = make ] && [ $needs_host = 1 ]; then
-  has_c=0; ids=()
+# A `make … test` tests the tree in the folder make runs in: the caller's, moved by each -C in turn, as make
+# moves. `BUILD_ID=` names only the build slot, never the tree. On 2026-12-01 a mutation run from Tom's default
+# checkout tested his tree and passed under the mutation (cm-148, skill fix 12). So that folder must be one of the
+# sync's two trees: $SYNC_W, or the pre-sync control at $SYNC_T/control-ws (references/setup.md).
+unset CDPATH   # so cd neither searches nor prints
+make_dir() {
+  local d=$PWD next=0 a='' sub=''
   for a in "$@"; do
-    case $a in -C|-C?*|--directory|--directory=*) has_c=1 ;; BUILD_ID=*) ids+=("$a") ;; esac
-  done
-  if [ $has_c = 0 ]; then
-    id=$(make -s help ${ids[@]+"${ids[@]}"} 2>/dev/null | sed -n 's/.*current build-id: *\([^ ]*\).*/\1/p' | head -1)
-    if [ "$id" != "$SYNC_ID" ]; then
-      echo "run-tests: this make … test names no -C, and $PWD builds build-id '${id:-unknown}', not $SYNC_ID; pass -C <the sync workspace>" >&2
-      exit 2
+    if [ $next = 1 ]; then sub=$a; next=0
+    else
+      case $a in
+        -C|--directory) next=1; continue ;;
+        -C?*) sub=${a#-C} ;;
+        --directory=*) sub=${a#--directory=} ;;
+        *) continue ;;
+      esac
     fi
+    d=$(cd -- "$d" && cd -- "$sub" && pwd -P) || return 1
+  done
+  (cd -- "$d" && pwd -P)
+}
+if [ "$1" = make ] && [ $needs_host = 1 ]; then
+  here=$(make_dir "$@" 2>/dev/null) || here=
+  ours=0
+  for tree in "${SYNC_W:-}" "$T/control-ws"; do
+    [ -n "$tree" ] && [ -n "$here" ] && [ "$here" = "$(cd -- "$tree" 2>/dev/null && pwd -P)" ] && ours=1
+  done
+  if [ $ours = 0 ]; then
+    echo "run-tests: make would test ${here:-a missing folder}, which is neither \$SYNC_W (${SYNC_W:-unset}) nor the control ($T/control-ws); pass -C <one of them>" >&2
+    exit 2
   fi
 fi
 
