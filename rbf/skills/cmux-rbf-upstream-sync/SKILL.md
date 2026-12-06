@@ -133,7 +133,7 @@ A step that fails stops before it writes. `references/tools.md` says what each t
 
 # 🔵⋯ Tests during a sync
 - Follow the host protocol in `rbf/AGENTS.md`, *Traps a build, test or install run hits*: one unit-test host serves every session. Ask the live sessions for a window before a long run
-- `run-tests.sh` waits for any live test run or running dev app, tagged or not, refuses any make command that would run outside `$SYNC_W` or the control (make must be the first word and take no option but `-C`), scrubs the tab's `CMUX_*`, `cmux_*`, `HERDR_*` and `CLAUDE_*`, and bounds each batch at 20 minutes (#cm-148.1)
+- `run-tests.sh` waits for any live test run or running dev app, tagged or not, refuses any make command that would run outside `$SYNC_W` or the control (make must be the first word and take no option but `-C` or `--directory`; it doesn't read make under another name, a make variable such as `DEV=`, or a make inside a shell string), scrubs the tab's `CMUX_*`, `cmux_*`, `HERDR_*` and `CLAUDE_*`, and bounds each batch at 20 minutes (#cm-148.1)
 - Builds start under `taskpolicy -c utility`. Tests run at default priority: utility QoS fails Swift yield-based waits, which reads as new failures
 
 # 🔵⋯ After landing

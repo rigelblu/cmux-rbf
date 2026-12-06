@@ -6,7 +6,8 @@
 # an Aqua session: Xcode's test launcher fails from a Background shell like this agent's), and waits:
 #   1. for a command with a `test` word: the host check must print 0, else wait and check again; a dev app
 #      counts, tagged or not. A command whose first word is make stops unless make would run in $SYNC_W or
-#      $SYNC_T/control-ws, and on any make option but -C
+#      $SYNC_T/control-ws, and on any make option but -C <dir>, -C<dir> and --directory[=]<dir>. Not read: make
+#      under another name (gnumake), a make variable (DEV=) or a make inside a shell string
 #   2. the command runs from the caller's cwd, with PATH and the three kept CMUX_* passed through, after
 #      unsetting every other CMUX_*, cmux_*, HERDR_*, CLAUDE_* and CLAUDECODE (tools/scrub-env.zsh)
 #   3. bounded: RUN_TIMEOUT_MIN minutes (default 20), then the process group is stopped, exit 124
@@ -50,7 +51,10 @@ for a in "$@"; do [ "$a" = test ] && needs_host=1; done
 # $SYNC_W, or the pre-sync control at $SYNC_T/control-ws (references/setup.md). Of make's options this reads only
 # -C <dir>, -C<dir>, --directory <dir> and --directory=<dir>, and refuses the rest: make also moves on -sC <dir> or
 # --dir=<dir>, and `make test -- -C <dir>` runs test where it stands. A make word after the first (env X=y make
-# test) is refused, so put make first; a make inside one shell word (zsh -fc 'make …') isn't read.
+# test) is refused, so put make first; a make inside one shell word (zsh -fc 'make …') isn't read. Nor is make
+# under another name (gnumake, gmake), or a make variable: `make test DEV=<another checkout>/rbf/scripts/dev.sh`
+# runs here but tests that tree, since dev.sh changes to its own root. So this check stops a run started in the
+# wrong folder, not a command typed to get past it.
 # cd -P throughout: make's chdir resolves .. on the real path, not on the symlink the caller came through.
 unset CDPATH   # so cd neither searches nor prints
 make_dir() {   # sets here= the folder `make "$@"` would run in ('' if one is missing), or bad= an option it can't read
@@ -78,7 +82,7 @@ if [ "${1##*/}" = make ]; then
     [ -n "$tree" ] && [ -n "$here" ] && [ "$here" = "$(cd -P -- "$tree" 2>/dev/null && pwd -P)" ] && ours=1
   done
   if [ -n "$bad" ]; then
-    echo "run-tests: refusing make's '$bad': this check follows only -C <dir> and --directory=<dir>, and make's other options can move it (-sC <dir>) or end its options (--)" >&2
+    echo "run-tests: refusing make's '$bad': this check follows only -C <dir>, -C<dir> and --directory[=]<dir>, and make's other options can move it (-sC <dir>) or end its options (--)" >&2
     exit 2
   elif [ $ours = 0 ]; then
     echo "run-tests: make would run in ${here:-a missing folder}, which is neither \$SYNC_W (${SYNC_W:-unset}) nor the control ($T/control-ws); pass -C <one of them>" >&2

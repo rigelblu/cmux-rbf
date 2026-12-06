@@ -58,6 +58,7 @@ They were written for `cm-142`, so their comments quote that sync's brief. "Scen
     - it follows the caller's folder and each `-C <dir>`, `-C<dir>` and `--directory[=]<dir>`, as make does, and ignores `BUILD_ID=`, which names only the build slot
     - it stops on any other make option, since make also moves on `-sC <dir>` or `--dir=<dir>`, and `--` ends make's options
     - it stops when `make` isn't the first word (`env X=y make test`): put make first, and give it variables as `make … NAME=value` or through `RUN_PASS_ENV`. A make inside one shell word (`zsh -fc 'make …'`) isn't read
+    - it reads neither make under another name (`gnumake`, `gmake`) nor a make variable: `make test DEV=<another checkout>/rbf/scripts/dev.sh` runs in `$SYNC_W` but tests the other tree, since `dev.sh` changes to its own root. So it stops a run started in the wrong folder, not a command typed to get past it
   - it scrubs the tab's agent and cmux variables (`scrub-env.zsh`), and bounds the run at 20 minutes (`bounded.pl`, exit 124)
   - it prints the log path and the exit code. `SYNC_CMUX_CLI` and `SYNC_CMUX_SOCK` name the app the tab lives in; the default is the dogfood app
   - `SYNC_TEST_TAB` renames the tab. `RUN_NAME` names the log, `RUN_TIMEOUT_MIN` moves the bound (default 20), `RUN_RESULTS_JSON` saves the run's test results there, and `RUN_PASS_ENV` names more variables to carry into the tab (`CMUX_ZIG` always goes)
