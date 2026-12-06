@@ -54,7 +54,7 @@ export SYNC_TEST_WS_TITLE="<the cmux workspace's title up to its first |>"   # o
 export T=$SYNC_T                                                 # the scenarios' short name for the work folder (#cm-148.1)
 export GOPATH=$SYNC_T/gopath GOCACHE=$SYNC_T/gopath/build        # a writable Go path for every build (#cm-148.1)
 ```
-- **`GOPATH` and `GOCACHE` under `$SYNC_T`:** a build started outside `run-tests.sh` (the upstream control, `make build`, the Release build) inherits the shell's `GOPATH`, which was `/go`, read-only, in `cm-148`'s session, and the `wireguard-go` step fails (upstream build, exit 65). `run-tests.sh:55-57` already resets it for test runs (#cm-148.1)
+- **`GOPATH` and `GOCACHE` under `$SYNC_T`:** a build started outside `run-tests.sh` (the upstream control, `make build`, the Release build) inherits the shell's `GOPATH`, which was `/go`, read-only, in `cm-148`'s session, and the `wireguard-go` step fails (upstream build, exit 65). `run-tests.sh` already resets it for test runs (its `GOPATH` line) (#cm-148.1)
 - **`PRE` and `MAIN`:** when `PRE` is a line above `main`, write its commit into `sync.env` by hand and say why in the brief. Every tool reads `PRE` as "the fork before the sync" (#cm-148.1)
 A tool that needs one of these refuses to start without it. `references/tools.md` lists the optional ones each tool also reads. Before going on, `git --git-dir=$SYNC_GIT_DIR log -1 --format='%h %s' $LAST_SYNC` must name the last sync.
 
@@ -133,7 +133,7 @@ A step that fails stops before it writes. `references/tools.md` says what each t
 
 # 🔵⋯ Tests during a sync
 - Follow the host protocol in `rbf/AGENTS.md`, *Traps a build, test or install run hits*: one unit-test host serves every session. Ask the live sessions for a window before a long run
-- `run-tests.sh` waits for any live test run or running dev app, tagged or not, refuses a `make … test` that would run in any folder but `$SYNC_W` or the control, scrubs the tab's `CMUX_*`, `cmux_*`, `HERDR_*` and `CLAUDE_*`, and bounds each batch at 20 minutes (#cm-148.1)
+- `run-tests.sh` waits for any live test run or running dev app, tagged or not, refuses any make command that would run outside `$SYNC_W` or the control (make must be the first word and take no option but `-C`), scrubs the tab's `CMUX_*`, `cmux_*`, `HERDR_*` and `CLAUDE_*`, and bounds each batch at 20 minutes (#cm-148.1)
 - Builds start under `taskpolicy -c utility`. Tests run at default priority: utility QoS fails Swift yield-based waits, which reads as new failures
 
 # 🔵⋯ After landing

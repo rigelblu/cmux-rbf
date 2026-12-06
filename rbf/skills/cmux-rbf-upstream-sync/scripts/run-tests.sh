@@ -4,8 +4,9 @@
 #
 # Runs <command …> in the cmux tab "cm-142 tests" (surface in the workspace "cm-142 | sync with upstream",
 # an Aqua session: Xcode's test launcher fails from a Background shell like this agent's), and waits:
-#   1. for `make … test` / `xcodebuild test`: the host check must print 0, else wait and check again; a dev app
-#      counts, tagged or not. A `make … test` stops unless make would run in $SYNC_W or $SYNC_T/control-ws
+#   1. for a command with a `test` word: the host check must print 0, else wait and check again; a dev app
+#      counts, tagged or not. A command whose first word is make stops unless make would run in $SYNC_W or
+#      $SYNC_T/control-ws, and on any make option but -C
 #   2. the command runs from the caller's cwd, with PATH and the three kept CMUX_* passed through, after
 #      unsetting every other CMUX_*, cmux_*, HERDR_*, CLAUDE_* and CLAUDECODE (tools/scrub-env.zsh)
 #   3. bounded: RUN_TIMEOUT_MIN minutes (default 20), then the process group is stopped, exit 124
@@ -43,13 +44,18 @@ host_busy() {
 needs_host=0
 for a in "$@"; do [ "$a" = test ] && needs_host=1; done
 
-# A `make … test` tests the tree in the folder make runs in: the caller's, moved by each -C in turn, as make
-# moves. `BUILD_ID=` names only the build slot, never the tree. On 2026-12-01 a mutation run from Tom's default
-# checkout tested his tree and passed under the mutation (cm-148, skill fix 12). So that folder must be one of the
-# sync's two trees: $SYNC_W, or the pre-sync control at $SYNC_T/control-ws (references/setup.md).
+# make tests the tree in the folder it runs in: the caller's, moved by each -C in turn. BUILD_ID= names only the
+# build slot. On 2026-12-01 a mutation run from Tom's default checkout tested his tree and passed under the
+# mutation (cm-148, skill fix 12), so a command whose first word is make must run in one of the sync's two trees:
+# $SYNC_W, or the pre-sync control at $SYNC_T/control-ws (references/setup.md). Of make's options this reads only
+# -C <dir>, -C<dir>, --directory <dir> and --directory=<dir>, and refuses the rest: make also moves on -sC <dir> or
+# --dir=<dir>, and `make test -- -C <dir>` runs test where it stands. A make word after the first (env X=y make
+# test) is refused, so put make first; a make inside one shell word (zsh -fc 'make …') isn't read.
+# cd -P throughout: make's chdir resolves .. on the real path, not on the symlink the caller came through.
 unset CDPATH   # so cd neither searches nor prints
-make_dir() {
-  local d=$PWD next=0 a='' sub=''
+make_dir() {   # sets here= the folder `make "$@"` would run in ('' if one is missing), or bad= an option it can't read
+  local d next=0 a='' sub=''
+  here=''; bad=''; d=$(pwd -P)
   for a in "$@"; do
     if [ $next = 1 ]; then sub=$a; next=0
     else
@@ -57,23 +63,34 @@ make_dir() {
         -C|--directory) next=1; continue ;;
         -C?*) sub=${a#-C} ;;
         --directory=*) sub=${a#--directory=} ;;
+        -*) bad=$a; return ;;
         *) continue ;;
       esac
     fi
-    d=$(cd -- "$d" && cd -- "$sub" && pwd -P) || return 1
+    d=$(cd -P -- "$d" 2>/dev/null && cd -P -- "$sub" 2>/dev/null && pwd -P) || return
   done
-  (cd -- "$d" && pwd -P)
+  [ $next = 0 ] && here=$d
 }
-if [ "$1" = make ] && [ $needs_host = 1 ]; then
-  here=$(make_dir "$@" 2>/dev/null) || here=
+if [ "${1##*/}" = make ]; then
+  make_dir "$@"
   ours=0
   for tree in "${SYNC_W:-}" "$T/control-ws"; do
-    [ -n "$tree" ] && [ -n "$here" ] && [ "$here" = "$(cd -- "$tree" 2>/dev/null && pwd -P)" ] && ours=1
+    [ -n "$tree" ] && [ -n "$here" ] && [ "$here" = "$(cd -P -- "$tree" 2>/dev/null && pwd -P)" ] && ours=1
   done
-  if [ $ours = 0 ]; then
-    echo "run-tests: make would test ${here:-a missing folder}, which is neither \$SYNC_W (${SYNC_W:-unset}) nor the control ($T/control-ws); pass -C <one of them>" >&2
+  if [ -n "$bad" ]; then
+    echo "run-tests: refusing make's '$bad': this check follows only -C <dir> and --directory=<dir>, and make's other options can move it (-sC <dir>) or end its options (--)" >&2
+    exit 2
+  elif [ $ours = 0 ]; then
+    echo "run-tests: make would run in ${here:-a missing folder}, which is neither \$SYNC_W (${SYNC_W:-unset}) nor the control ($T/control-ws); pass -C <one of them>" >&2
     exit 2
   fi
+else
+  for a in "${@:2}"; do
+    if [ "${a##*/}" = make ]; then
+      echo "run-tests: put make first, so this check can read where it runs; give it a variable as make … NAME=value, or through RUN_PASS_ENV" >&2
+      exit 2
+    fi
+  done
 fi
 
 if [ $needs_host = 1 ]; then
