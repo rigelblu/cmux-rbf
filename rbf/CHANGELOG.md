@@ -6,6 +6,9 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+## 🟠⋯ Changed for End Users
+- 2026-12-06 - feat | see my outie in light or dark mode when I switch my Mac, on the page already open (#cm-126.21). An Agent Pane now follows cmux's Light/Dark whatever the browser theme (Settings › Themes) says, so the page it shows switches the moment cmux does, with no reload. Every other browser pane, and any tab or window an outie page opens, keeps that theme. A page shows both modes only once the `cmux-agent-pane` skill's update is live: it writes both palettes into a page made without `--theme`, and a Figma board in the page reloads in the new mode
+
 # 🔵⋯ v0.36.0 (2026-12-06) — #cm-148.1, #cm-97.3
 
 *Run upstream cmux's `main` as of 2026-11-30, 505 upstream commits past the last sync, with every fork feature kept.*

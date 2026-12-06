@@ -2042,8 +2042,8 @@ final class BrowserPanel: Panel, ObservableObject {
     var figmaBoardLayoutBinding: FigmaBoardLayoutBinding?
     var keepsBoardLayoutOnFlip = false
     /// cmux-rbf #cm-73.45: the `stableSurfaceId` of the terminal that last opened or pointed this pane. Saved; never a runtime `id`.
-    var ownerTerminalSurfaceId: UUID?
-    var ownedKind: BrowserOwnedKind? // cmux-rbf #cm-126.3: independent of the page's address.
+    var ownerTerminalSurfaceId: UUID? { didSet { applyBrowserThemeModeIfNeeded() } } // cmux-rbf #cm-126.21: ownership arrives after the panel is made
+    var ownedKind: BrowserOwnedKind? { didSet { applyBrowserThemeModeIfNeeded() } } // cmux-rbf #cm-126.3: independent of the page's address. #cm-126.21: re-applies the theme
     /// cmux-rbf #cm-126.15: the slug of the agent that last posted to this Agent Pane. Saved with the pane, so the caption keeps the name
     /// Tom set for that agent after it exits, after Clear Agent State and across a restart.
     var ownerAgent: String?
@@ -6683,7 +6683,7 @@ final class BrowserPanel: Panel, ObservableObject {
         nativeCanGoBack = webView.canGoBack
         nativeCanGoForward = webView.canGoForward
         refreshNavigationAvailability()
-        BrowserThemeSettings.apply(browserThemeMode, to: webView)
+        applyBrowserThemeModeIfNeeded() // cmux-rbf #cm-126.21: an Agent Pane follows the app
         applyConfiguredWebViewBackground()
         let from = webView.backForwardList.currentItem
         var shown = FigmaShown(loaded: false, from: from, sameAddress: false)
@@ -9799,7 +9799,14 @@ extension BrowserPanel {
 
 extension BrowserPanel {
     func applyBrowserThemeModeIfNeeded() {
-        BrowserThemeSettings.apply(browserThemeMode, to: webView)
+        // cmux-rbf #cm-126.21: an Agent Pane follows the app; any other pane keeps the stored theme.
+        BrowserThemeSettings.apply(
+            AgentPaneMark.browserThemeMode(
+                stored: browserThemeMode,
+                isAgentPane: AgentPaneMark.isAgentPaneKind(owner: ownerTerminalSurfaceId, kind: ownedKind)
+            ),
+            to: webView
+        )
     }
 
     private func scheduleDeveloperToolsRestoreRetry() {
