@@ -35,6 +35,7 @@ They were written for `cm-142`, so their comments quote that sync's brief. "Scen
   - `SYNC_GHOSTTY_WT` names the ghostty worktree its two ghostty checks read, and `SYNC_GHOSTTY_BRANCH` the branch there (default `$SYNC_ID-ghostty`). Without `SYNC_GHOSTTY_WT` both are NOT RUN
   - `SYNC_S4_TRIAGE` names this sync's triage of the caller sweep's lost callers (default `$SYNC_T/triage/s4-triage.py`, where `cm-142` kept its). `S4-explained` is NOT RUN when that file doesn't exist
 - **`s8-explained.py`** and **`s12-explained.py`** — read the pruned-text marker check and the default-value diffs against the ledger: each listed line needs a ledger row, an upstream default taken, or a fork Decision
+- **`what-to-keep-sweep.py <what-to-keep.md> <control tree> <merge tree>`** — step 12's sweep: runs every `rg` command `what-to-keep.md` gives in both trees and prints each one's line count, `DIFF` where they differ; an `rg` error counts as a difference. Exit 1 on any difference (#cm-148.1)
 - **`fork-delta.py`** — does the fork's own change survive? Per file, it compares the fork's change before the sync with its change after, and lists fork additions lost and fork removals undone. This is what finds fork lines gone from files that merged cleanly
 - **`upstream-delta.py`** — did upstream's change arrive? Per file both sides changed, it compares upstream's change with what the merge took
 - **`readded-lines.py`** — lines one side removed that the other side adds again in the same file. The fork's rule then silently doesn't hold on upstream's new path (`Sources/Feed/FeedWaiterRegistry.swift`, 2026-11-16)
@@ -52,7 +53,9 @@ They were written for `cm-142`, so their comments quote that sync's brief. "Scen
 # 🔵⋯ Tests (step 11)
 - **`run-tests.sh <command …>`** — the one wrapper every test command goes through
   - it types the command into the cmux tab `$SYNC_ID tests`, in the workspace whose title starts `$SYNC_ID |` (or `SYNC_TEST_WS_TITLE`, or `RUN_WS=workspace:<n>`), an Aqua session, because Xcode's test launcher fails from an agent's Background shell
-  - it waits while any test run is live, scrubs the tab's agent and cmux variables (`scrub-env.zsh`), and bounds the run at 20 minutes (`bounded.pl`, exit 124)
+  - it waits while any test run is live or any dev app runs, `cmux DEV.app` or a tagged `cmux DEV <id>.app`, and names each app it waits on: a running tagged app kills `make test`. The wait ends after 2 h, exit 3 (#cm-148.1)
+  - it stops, exit 2, on a `make … test` that names no `-C` when the caller's folder builds a build-id other than `$SYNC_ID`: such a run tests whatever tree the caller sits in (`cm-148`'s first mutation run tested Tom's checkout and passed under the mutation) (#cm-148.1)
+  - it scrubs the tab's agent and cmux variables (`scrub-env.zsh`), and bounds the run at 20 minutes (`bounded.pl`, exit 124)
   - it prints the log path and the exit code. `SYNC_CMUX_CLI` and `SYNC_CMUX_SOCK` name the app the tab lives in; the default is the dogfood app
   - `SYNC_TEST_TAB` renames the tab. `RUN_NAME` names the log, `RUN_TIMEOUT_MIN` moves the bound (default 20), `RUN_RESULTS_JSON` saves the run's test results there, and `RUN_PASS_ENV` names more variables to carry into the tab (`CMUX_ZIG` always goes)
 - **`run-batches.sh <tree> <checkout> [BUILD_ID] [batch …]`** — runs `$SYNC_T/tests/batches.txt`'s batches on one tree through `run-tests.sh`, and saves each batch's results as JSON. It needs `CMUX_ZIG`

@@ -28,3 +28,7 @@ cm-142\.1
 cm-128\.21
 cm-128\.22
 cm-146
+# Added at cm-148's landing (#cm-148.1): cm-128.23 reached main after this sync began (2026-12-05), and this sync's own
+# repairs. Lines each holds on c3151a44e605 over Sources Packages CLI cmuxTests Resources (and scripts): cm-128\.23 162, cm-148\.1 7.
+cm-128\.23
+cm-148\.1

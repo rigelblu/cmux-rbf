@@ -4,7 +4,8 @@
 #
 # Runs <command …> in the cmux tab "cm-142 tests" (surface in the workspace "cm-142 | sync with upstream",
 # an Aqua session: Xcode's test launcher fails from a Background shell like this agent's), and waits:
-#   1. for `make … test` / `xcodebuild test`: the host check must print 0, else wait and check again
+#   1. for `make … test` / `xcodebuild test`: the host check must print 0, else wait and check again; a dev app
+#      counts, tagged or not. A `make … test` with no -C stops unless the caller's folder builds $SYNC_ID
 #   2. the command runs from the caller's cwd, with PATH and the three kept CMUX_* passed through, after
 #      unsetting every other CMUX_*, cmux_*, HERDR_*, CLAUDE_* and CLAUDECODE (tools/scrub-env.zsh)
 #   3. bounded: RUN_TIMEOUT_MIN minutes (default 20), then the process group is stopped, exit 124
@@ -30,16 +31,42 @@ dir=$T/runs; mkdir -p "$dir"
 log=$dir/$name.log; ex=$dir/$name.exit; script=$dir/$name.zsh
 command rm -f "$log" "$ex"
 
+# Busy: a live `xcodebuild … test`, or any running dev app, the unit-test host `cmux DEV.app` or a tagged
+# `cmux DEV <id>.app` (rbf/AGENTS.md: a running tagged app makes `make test` die with "Test runner never began
+# executing tests", exit 65). Counting tagged apps means a batch waits on one Tom keeps open, up to the 2 h bound
+# below; the wait message names each app, so the runner can ask him to quit it (cm-148, skill fix 13).
+dev_apps() { ps -axo comm= | grep -E 'cmux DEV[^/]*\.app/Contents/MacOS/' | sed -E 's#.*/(cmux DEV[^/]*\.app)/.*#\1#' | sort -u; }
 host_busy() {
   { for p in $(pgrep -x xcodebuild); do ps -o args= -p "$p"; done | grep -cE '(^| )test( |$)'
-    ps -axo comm= | grep -cF 'cmux DEV.app/Contents/MacOS/'; } | awk '{s+=$1} END{print s+0}'
+    dev_apps | grep -c .; } | awk '{s+=$1} END{print s+0}'
 }
 needs_host=0
 for a in "$@"; do [ "$a" = test ] && needs_host=1; done
+
+# A `make … test` with no -C runs in the caller's folder, which builds that folder's build-id. On 2026-12-01 a
+# mutation run from Tom's default checkout (build-id cm-146) tested his tree and passed under the mutation
+# (cm-148, skill fix 12). So with no -C, the folder's build-id must be $SYNC_ID.
+if [ "$1" = make ] && [ $needs_host = 1 ]; then
+  has_c=0; ids=()
+  for a in "$@"; do
+    case $a in -C|-C?*|--directory|--directory=*) has_c=1 ;; BUILD_ID=*) ids+=("$a") ;; esac
+  done
+  if [ $has_c = 0 ]; then
+    id=$(make -s help ${ids[@]+"${ids[@]}"} 2>/dev/null | sed -n 's/.*current build-id: *\([^ ]*\).*/\1/p' | head -1)
+    if [ "$id" != "$SYNC_ID" ]; then
+      echo "run-tests: this make … test names no -C, and $PWD builds build-id '${id:-unknown}', not $SYNC_ID; pass -C <the sync workspace>" >&2
+      exit 2
+    fi
+  fi
+fi
+
 if [ $needs_host = 1 ]; then
   waited=0
   while [ "$(host_busy)" != 0 ]; do
-    [ $waited = 0 ] && echo "run-tests: a test run is live; waiting for the host" >&2
+    if [ $waited = 0 ]; then
+      echo "run-tests: a test run or a dev app is live; waiting for the host" >&2
+      dev_apps | sed 's/^/run-tests:   running: /' >&2
+    fi
     waited=$((waited + 1)); sleep 30
     [ $waited -gt 240 ] && { echo "run-tests: host still busy after 2 h" >&2; exit 3; }
   done
