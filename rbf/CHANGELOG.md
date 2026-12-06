@@ -6,11 +6,11 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
-# 🔵⋯ v0.36.0 (2026-12-06) — #cm-148.1
+# 🔵⋯ v0.36.0 (2026-12-06) — #cm-148.1, #cm-97.3
 
 *Run upstream cmux's `main` as of 2026-11-30, 505 upstream commits past the last sync, with every fork feature kept.*
 
-The fork's version moves from v0.35.1 to v0.36.0. `#cm-128.21`, `#cm-128.22` and `#cm-128.23` (⌘⇧U reaches unread panes, the agent about to go cold first) are in this build too; they get their changelog lines when `#cm-128` releases.
+The fork's version moves from v0.35.1 to v0.36.0. `#cm-128.21`, `#cm-128.22` and `#cm-128.23` (answer waiting agents before their prompt cache goes cold, and ⌘⇧U reaches the one about to go cold first, then unread panes first in, first out) are in this build too; they get their changelog lines when `#cm-128` releases.
 
 ## 🟠⋯ Changed for End Users
 - 2026-12-06 - feat | get upstream's fixes and features since November 22 in my everyday cmux, without losing a fork feature (#cm-148.1). The fork now carries upstream `main` at `c17c53f99a0d` (2026-11-30), 505 commits past `3167a90f59ad`, the last sync's pin
@@ -22,11 +22,12 @@ The fork's version moves from v0.35.1 to v0.36.0. `#cm-128.21`, `#cm-128.22` and
   - **The diff viewer's File actions › Open in editor**, per file (`47a89408d0`, `#68303`); faster file drops (`264c36f4d5`, `#68172`)
   - **An idle Claude tab closes without asking when every close warning is off** (`082923619d`, `#53585`)
   - **A compacted Claude session keeps its phase** (`afe8191d91`, `#60329`); a program-status idle settles `agents[].status` too (`78feb5266e`, `#54381`); the Activity panel names the session's own agent, not Claude (`d2dcfe4186`, `#53898`)
-  - **A headless `claude -p` started inside a live cmux Claude session sends no hooks of its own**, so it no longer takes over that pane's sidebar state (`c17034512a`, `#23401`)
+  - **A headless `claude -p` started inside a live cmux Claude session sends no hooks of its own**. Before, it took over the pane, and every later finish of the parent session counted as stale, so its notifications stopped for good (`c17034512a`, `#56486`)
   - **`cmux ssh` keeps its new workspace when the connection to cmux drops** (`9e3345416e`, `#56362`); `ssh-tmux --socket-name` mirrors a named tmux server (`6ab7e08db3`, `#38258`); zsh integration forks less, and its hooks exit when the terminal is gone (`821ebfebc7`, `#68197`)
 
 ## 🟠⋯ Changed for Developers
 - 2026-12-06 - docs | know where the next upstream sync starts, what this one kept, and which test runs it refuses (#cm-148.1). `rbf/skills/cmux-rbf-upstream-sync/references/what-to-keep.md` gains a `cm-148` section: the next sync starts at `c17c53f99a0d`. The sync's test wrapper, `run-tests.sh`, runs a make command only in the sync's two trees and waits on tagged dev apps too; `rbf/AGENTS.md`'s known base reds are updated
+- 2026-11-29 - test | run the fork's zoom and channel-icon tests in a package whose tests compile, so they guard their code again (#cm-97.3, #cm-14, #cm-17). They move into `CmuxWorkspaces`; the sync's roster counts only the fork's own tests as fork features, never upstream's. Pushed 2026-11-29 for this release's changelog
 
 ## 🟠⋯ Known Issues
 - Upstream's new strings show in English in 11 of the fork's 20 locales. The fork keeps its all-20-locales rule over upstream's localization bot, and most of the catalog already lacks some locales (#cm-148.1)
