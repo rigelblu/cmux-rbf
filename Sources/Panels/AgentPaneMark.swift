@@ -32,6 +32,11 @@ enum AgentPaneMark {
         owner != nil && kind == .agentPane
     }
 
+    // cmux-rbf #cm-126.21
+    static func browserThemeMode(stored: BrowserThemeMode, isAgentPane: Bool) -> BrowserThemeMode {
+        isAgentPane ? .system : stored
+    }
+
     /// The panes `owner` owns among `candidates`, in the order given.
     static func panes(ownedBy owner: UUID, among candidates: [Candidate]) -> [UUID] {
         candidates

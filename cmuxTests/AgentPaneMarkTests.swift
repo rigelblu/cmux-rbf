@@ -491,4 +491,133 @@ struct AgentPaneMarkTests {
         #expect(AgentPaneMark.agent(sent: nil, saved: nil, liveAgentKeys: []) == nil)
         #expect(AgentPaneMark.agent(sent: "  ", saved: "codex", liveAgentKeys: []) == "codex")
     }
+
+    @Test("browserThemeMode: an Agent Pane stored dark follows the app")
+    func agentPaneStoredDarkFollowsTheApp() {
+        #expect(AgentPaneMark.browserThemeMode(stored: .dark, isAgentPane: true) == .system)
+    }
+
+    @Test("browserThemeMode: an Agent Pane stored light follows the app")
+    func agentPaneStoredLightFollowsTheApp() {
+        #expect(AgentPaneMark.browserThemeMode(stored: .light, isAgentPane: true) == .system)
+    }
+
+    @Test("browserThemeMode: an Agent Pane stored system follows the app")
+    func agentPaneStoredSystemFollowsTheApp() {
+        #expect(AgentPaneMark.browserThemeMode(stored: .system, isAgentPane: true) == .system)
+    }
+
+    @Test("browserThemeMode: a plain pane stored dark keeps dark")
+    func plainPaneStoredDarkKeepsDark() {
+        #expect(AgentPaneMark.browserThemeMode(stored: .dark, isAgentPane: false) == .dark)
+    }
+
+    @Test("browserThemeMode: a plain pane stored light keeps light")
+    func plainPaneStoredLightKeepsLight() {
+        #expect(AgentPaneMark.browserThemeMode(stored: .light, isAgentPane: false) == .light)
+    }
+
+    @Test("browserThemeMode: a plain pane stored system keeps system")
+    func plainPaneStoredSystemKeepsSystem() {
+        #expect(AgentPaneMark.browserThemeMode(stored: .system, isAgentPane: false) == .system)
+    }
+}
+
+// These panels stay out of any view: BrowserPanelView re-applies the theme on every appear, which would pass these tests
+// even without the `didSet`s on `ownerTerminalSurfaceId` and `ownedKind`, or without `showFigmaPage`'s own apply.
+@MainActor
+@Suite("AgentPaneThemeWiring", .serialized)
+struct AgentPaneThemeWiringTests {
+
+    private func darkPanel() -> BrowserPanel {
+        let pane = BrowserPanel(workspaceId: UUID(), renderInitialNavigation: false, websiteDataStore: .nonPersistent())
+        pane.setBrowserThemeMode(.dark)
+        return pane
+    }
+
+    @Test("(a) a plain pane stored dark shows dark")
+    func plainPaneShowsDark() {
+        let pane = darkPanel()
+        defer { pane.close() }
+        #expect(pane.webView.appearance?.name == .darkAqua)
+    }
+
+    @Test("(b) owner set, then the Agent Pane kind: the web view follows the app")
+    func ownerThenKindFollowsTheApp() {
+        let pane = darkPanel()
+        defer { pane.close() }
+        pane.ownerTerminalSurfaceId = UUID()
+        pane.ownedKind = .agentPane
+        #expect(pane.webView.appearance == nil)
+    }
+
+    @Test("(c) the Agent Pane kind first, then the owner: the web view follows the app")
+    func kindThenOwnerFollowsTheApp() {
+        let pane = darkPanel()
+        defer { pane.close() }
+        pane.ownedKind = .agentPane
+        pane.ownerTerminalSurfaceId = UUID()
+        #expect(pane.webView.appearance == nil)
+    }
+
+    @Test("(d) an owner and no kind, a Figma pane, stays dark")
+    func ownerWithoutKindStaysDark() {
+        let pane = darkPanel()
+        defer { pane.close() }
+        pane.ownerTerminalSurfaceId = UUID()
+        #expect(pane.webView.appearance?.name == .darkAqua)
+    }
+
+    @Test("(e) an Agent Pane given the light theme still follows the app")
+    func agentPaneGivenLightStillFollowsTheApp() {
+        let pane = darkPanel()
+        defer { pane.close() }
+        pane.ownerTerminalSurfaceId = UUID()
+        pane.ownedKind = .agentPane
+        pane.setBrowserThemeMode(.light)
+        #expect(pane.webView.appearance == nil)
+    }
+
+    @Test("(f) an Agent Pane whose kind is cleared goes back to dark")
+    func clearedKindGoesBackToDark() {
+        let pane = darkPanel()
+        defer { pane.close() }
+        pane.ownerTerminalSurfaceId = UUID()
+        pane.ownedKind = .agentPane
+        pane.ownedKind = nil
+        #expect(pane.webView.appearance?.name == .darkAqua)
+    }
+
+    private func figmaSwitchedPanel(kind: BrowserOwnedKind?) throws -> BrowserPanel {
+        let document = try #require(URL(string: "https://www.figma.com/design/KEY/screen"))
+        let preview = try FigmaPaneURL.destination(for: document, node: "12-2", wrapper: FigmaPaneURL.previewPageURL).url
+        let pane = BrowserPanel(workspaceId: UUID(), chromeVisibility: .hidden, websiteDataStore: .nonPersistent())
+        pane.setBrowserThemeMode(.dark)
+        pane.publishObservedDocumentURL(preview)
+        pane.ownerTerminalSurfaceId = UUID()
+        pane.ownedKind = kind
+        let original = pane.webView
+        do {
+            try #require(pane.switchFigmaPreviewAndEditor(wrapper: FigmaPaneURL.previewPageURL))
+            try #require(pane.webView !== original)
+        } catch {
+            pane.close()
+            throw error
+        }
+        return pane
+    }
+
+    @Test("(g) an Agent Pane's Figma preview/editor switch: the incoming web view follows the app")
+    func figmaSwitchIncomingWebViewFollowsTheApp() throws {
+        let pane = try figmaSwitchedPanel(kind: .agentPane)
+        defer { pane.close() }
+        #expect(pane.webView.appearance == nil)
+    }
+
+    @Test("(h) a Figma pane's preview/editor switch, an owner and no kind: the incoming web view stays dark")
+    func figmaSwitchWithoutKindStaysDark() throws {
+        let pane = try figmaSwitchedPanel(kind: nil)
+        defer { pane.close() }
+        #expect(pane.webView.appearance?.name == .darkAqua)
+    }
 }
