@@ -4479,6 +4479,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     /// `cm-136.1` — the press's `clickCount`, so the release can tell a
     /// double- or triple-click from a single click that left a selection as it was.
     private var pendingLeftMouseClickCount = 0
+    var pendingLeftMousePress: (surfacePoint: NSPoint, flags: NSEvent.ModifierFlags)? // cm-136.10
 #if DEBUG
     private var lastSizeSkipSignature: String?
 #endif
@@ -8920,6 +8921,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         }
         pendingLeftMouseDidDrag = false
         pendingLeftMouseClickCount = event.clickCount
+        pendingLeftMousePress = (mouseState.surfacePoint, pressFlags) // cm-136.10
         _ = sendGhosttyMouseButton(
             surface,
             state: GHOSTTY_MOUSE_PRESS,
@@ -9023,6 +9025,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             pressFlags: releaseFlags,
             didDrag: pendingLeftMouseDidDrag,
             clickCount: pendingLeftMouseClickCount,
+            releaseSurfacePoint: mouseState.surfacePoint, // cm-136.10
             surface: surface
         )
         return true

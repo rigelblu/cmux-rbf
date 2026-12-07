@@ -48,6 +48,15 @@ struct ReplyInlineShellTests {
         var openedReplies: [(request: TerminalReplyRequest, window: NSWindow, pane: NSView?)] = []
         var replySeq = 0
         var logs: [String] = []
+        /// `cm-136.10`: read selection facts and the grid off the real surface (the
+        /// production closures), keeping `settingEnabled` and `isAgentPane` fake.
+        var readsTheRealSurface = false
+        /// `cm-136.10`: a fake `selectSpan` that fails, so the hook's own clear is the one seen.
+        var selectSpanFails = false
+        var selectSpanCalls = 0
+        var clearSelectionCalls = 0
+        var spanMetricsCalls = 0
+        var mouseCapturedCalls = 0
 
         nonisolated func send(_ events: [TextBoxSubmit.DispatchEvent], toPanel id: UUID) -> Bool {
             MainActor.assumeIsolated {
@@ -60,9 +69,36 @@ struct ReplyInlineShellTests {
             ReplyInlineEnvironment(
                 settingEnabled: { self.settingEnabled },
                 isAgentPane: { _ in self.isAgentPane },
-                hasSelection: { _ in self.hasSelection },
-                readSelection: { _, _ in self.hasSelection ? self.selection : nil },
-                grid: { _ in ReplyInlineGridGeometry(columns: self.columns, cellHeight: 17, paddingTop: 4) },
+                hasSelection: { surface in
+                    self.readsTheRealSurface ? ReplyInlineEnvironment.production.hasSelection(surface) : self.hasSelection
+                },
+                readSelection: { view, surface in
+                    if self.readsTheRealSurface { return ReplyInlineEnvironment.production.readSelection(view, surface) }
+                    return self.hasSelection ? self.selection : nil
+                },
+                grid: { surface in
+                    if self.readsTheRealSurface { return ReplyInlineEnvironment.production.grid(surface) }
+                    return ReplyInlineGridGeometry(columns: self.columns, cellHeight: 17, paddingTop: 4)
+                },
+                mouseCaptured: { surface in
+                    self.mouseCapturedCalls += 1
+                    return self.readsTheRealSurface ? ReplyInlineEnvironment.production.mouseCaptured(surface) : false
+                },
+                spanMetrics: { surface in
+                    self.spanMetricsCalls += 1
+                    return self.readsTheRealSurface ? ReplyInlineEnvironment.production.spanMetrics(surface) : nil
+                },
+                selectSpan: { surface, start, end in
+                    self.selectSpanCalls += 1
+                    if self.selectSpanFails { return false }
+                    return self.readsTheRealSurface
+                        ? ReplyInlineEnvironment.production.selectSpan(surface, start, end)
+                        : false
+                },
+                clearSelection: { surface in
+                    self.clearSelectionCalls += 1
+                    if self.readsTheRealSurface { ReplyInlineEnvironment.production.clearSelection(surface) }
+                },
                 destination: { _, _ in self.destination },
                 observeDestination: { _, _, onChange in
                     self.destinationObservers += 1
@@ -344,6 +380,7 @@ struct ReplyInlineShellTests {
         release(rig)
         #expect(rig.controller.shown == nil)
         #expect(rig.world.monitorsInstalled == 0)
+        #expect(rig.world.clearSelectionCalls == 0, "the user's own selection stays (cm-136.10)")
     }
 
     @Test("A second selection replaces the first: one toolbar, one monitor")
@@ -828,5 +865,241 @@ struct ReplyInlineShellTests {
         changedBack()
         #expect(rig.controller.shown == nil)
         #expect(rig.world.logs.contains("dismissed reason=destination"))
+    }
+
+    // MARK: `⇧` joins a drag (cm-136.10, Scenario 46)
+
+    /// The alternate screen with the mouse captured, as Claude Code's full-screen mode runs, and
+    /// three known lines on viewport rows 1 to 3. Row 1's column 6 is the `b` of `bravo`; row 2's
+    /// column 4 is the `a` of `delta`. `captureMouse: false` gives the mouse back to Ghostty,
+    /// undoing the capture `makeRig` turns on.
+    private func enterFullScreenWithText(_ rig: Rig, captureMouse: Bool = true) throws -> ghostty_surface_t {
+        let native = try #require(rig.surface.surface)
+        let sequence = "\u{1B}[?1049h"
+            + (captureMouse ? "\u{1B}[?1002h\u{1B}[?1006h" : "\u{1B}[?1000l\u{1B}[?1006l")
+            + "\u{1B}[2;1Halpha bravo charlie\u{1B}[3;1Hdelta echo foxtrot\u{1B}[4;1Hgolf hotel india"
+        sequence.withCString { ghostty_surface_process_output(native, $0, UInt(sequence.utf8.count)) }
+        rig.world.readsTheRealSurface = true
+        return native
+    }
+
+    /// The window point at the middle of a cell. Built from the grid's own numbers and the view's
+    /// own height, not from `ReplyInlineShiftJoin`, so a flipped Y or a swapped axis shows.
+    private func centerOfCell(_ rig: Rig, native: ghostty_surface_t, column: Int, row: Int) throws -> NSPoint {
+        var metrics = ghostty_surface_grid_metrics_s()
+        try #require(ghostty_surface_grid_metrics(native, &metrics), "fixture: the surface has no grid")
+        let surfaceX = metrics.padding_left + (Double(column) + 0.5) * metrics.cell_width
+        let surfaceY = metrics.padding_top + (Double(row) + 0.5) * metrics.cell_height
+        let local = NSPoint(x: surfaceX, y: rig.terminal.bounds.height - surfaceY)
+        return rig.terminal.convert(local, to: nil)
+    }
+
+    /// A real press, drag and release between two cells, in Tom's order: the drag carries the
+    /// press's flags, and `⇧` joins only once the pointer has stopped, at the release.
+    /// `beforeRelease` runs between the drag and the release.
+    private func dragBetweenCells(
+        _ rig: Rig, native: ghostty_surface_t,
+        from: (column: Int, row: Int), to: (column: Int, row: Int),
+        press: NSEvent.ModifierFlags = [], release: NSEvent.ModifierFlags = [.shift],
+        beforeRelease: () -> Void = {}
+    ) throws {
+        let down = try centerOfCell(rig, native: native, column: from.column, row: from.row)
+        let up = try centerOfCell(rig, native: native, column: to.column, row: to.row)
+        rig.terminal.mouseDown(with: mouse(.leftMouseDown, at: down, window: rig.window, flags: press))
+        rig.terminal.mouseDragged(with: mouse(.leftMouseDragged, at: up, window: rig.window, flags: press))
+        beforeRelease()
+        rig.terminal.mouseUp(with: mouse(.leftMouseUp, at: up, window: rig.window, flags: release))
+    }
+
+    @Test("A plain drag with ⇧ pressed before the let-go selects its whole span and shows the toolbar")
+    func shiftJoinedDragSelectsTheSpan() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        try #require(!ghostty_surface_has_selection(native), "fixture: nothing is selected before the drag")
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2))
+        let shown = try #require(rig.controller.shown)
+        #expect(shown.passage.rawText == "bravo charlie\ndelta")
+        #expect(ghostty_surface_has_selection(native))
+        #expect(rig.world.logs.contains("shiftJoin selected=1 start=6,1 end=4,2"))
+        #expect(rig.world.selectSpanCalls == 1)
+        #expect(rig.world.clearSelectionCalls == 0)
+        #expect(rig.world.spanMetricsCalls == 1, "one read of the grid serves both cells")
+        #expect(rig.world.mouseCapturedCalls == 1, "the hook asks the surface whether the program has the mouse")
+    }
+
+    @Test("The same drag made backwards reads the same words")
+    func shiftJoinedDragBackwards() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        try dragBetweenCells(rig, native: native, from: (4, 2), to: (6, 1))
+        let shown = try #require(rig.controller.shown)
+        #expect(shown.passage.rawText == "bravo charlie\ndelta")
+        #expect(rig.world.logs.contains("shiftJoin selected=1 start=4,2 end=6,1"))
+    }
+
+    @Test("A drag with ⇧ from the press is today's: Ghostty selects it, and no span is tried")
+    func shiftFromThePressIsUnchanged() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2), press: [.shift])
+        #expect(rig.controller.shown != nil)
+        #expect(rig.world.selectSpanCalls == 0)
+        #expect(!rig.world.logs.contains { $0.hasPrefix("shiftJoin") })
+    }
+
+    @Test("With the setting off, the span is not selected")
+    func shiftJoinWithSettingOff() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        rig.world.settingEnabled = false
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2))
+        #expect(!ghostty_surface_has_selection(native))
+        #expect(rig.controller.shown == nil)
+        #expect(rig.world.selectSpanCalls == 0)
+        #expect(rig.world.clearSelectionCalls == 0)
+    }
+
+    @Test("In a pane with no live agent, the span is not selected")
+    func shiftJoinInANonAgentPane() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        rig.world.isAgentPane = false
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2))
+        #expect(!ghostty_surface_has_selection(native))
+        #expect(rig.controller.shown == nil)
+        #expect(rig.world.selectSpanCalls == 0)
+        #expect(rig.world.clearSelectionCalls == 0)
+    }
+
+    @Test("⇧ let go before the mouse: nothing is selected, no toolbar")
+    func shiftLetGoBeforeTheMouse() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2), release: [])
+        #expect(!ghostty_surface_has_selection(native))
+        #expect(rig.controller.shown == nil)
+        #expect(rig.world.selectSpanCalls == 0)
+        #expect(rig.world.clearSelectionCalls == 0)
+    }
+
+    @Test("⌘⇧ at the let-go is #cm-89's: nothing is selected, no toolbar")
+    func commandShiftAtTheLetGo() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2), release: [.command, .shift])
+        #expect(!ghostty_surface_has_selection(native))
+        #expect(rig.controller.shown == nil)
+        #expect(rig.world.selectSpanCalls == 0)
+        #expect(rig.world.clearSelectionCalls == 0)
+    }
+
+    @Test("A span over blank cells leaves no selection and no toolbar")
+    func shiftJoinedBlankSpan() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        try dragBetweenCells(rig, native: native, from: (1, 6), to: (5, 7))
+        #expect(rig.world.selectSpanCalls == 1, "the span was tried")
+        #expect(rig.controller.shown == nil)
+        #expect(rig.world.clearSelectionCalls == 1, "the decision ignored it, so the hook cleared it")
+        #expect(!ghostty_surface_has_selection(native))
+    }
+
+    @Test("A refused span is cleared, and no toolbar shows")
+    func shiftJoinedSpanRefused() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        rig.world.selectSpanFails = true
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2))
+        #expect(rig.world.selectSpanCalls == 1, "the span was tried")
+        #expect(rig.world.clearSelectionCalls == 1)
+        #expect(rig.controller.shown == nil)
+        #expect(!ghostty_surface_has_selection(native))
+    }
+
+    /// `⌥`, not `⌘`: a `⌘`-drag here leaves a selection before the release even with the mouse
+    /// captured (2026-12-06), and a selection refuses the span before the press flags are read.
+    @Test("⌥ held at the press: no span is tried, though ⇧ is held at the let-go")
+    func optionAtThePress() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        var selectedBeforeRelease = true
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2), press: [.option]) {
+            selectedBeforeRelease = ghostty_surface_has_selection(native)
+        }
+        try #require(!selectedBeforeRelease, "fixture: the program kept the ⌥ drag, so only the press flags refuse")
+        #expect(rig.world.selectSpanCalls == 0)
+        #expect(!ghostty_surface_has_selection(native))
+        #expect(rig.controller.shown == nil)
+    }
+
+    @Test("A ⇧-drag in a pane with no live agent keeps Ghostty's own selection")
+    func shiftDragInANonAgentPaneKeepsItsSelection() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        rig.world.isAgentPane = false
+        try dragBetweenCells(rig, native: native, from: (6, 1), to: (4, 2), press: [.shift])
+        #expect(rig.controller.shown == nil)
+        #expect(ghostty_surface_has_selection(native), "the user's own selection stays")
+        #expect(rig.world.clearSelectionCalls == 0)
+    }
+
+    /// The rule's refusal on `false` is `ReplyInlineShiftJoinTests`', and the hook's read is the
+    /// `mouseCapturedCalls` check above. A real drag with the mouse not captured can't test the chain
+    /// whole: the rule stops before the capture read (`mouseCapturedCalls` 0, 2026-12-06).
+    @Test("The production capture read follows the program's mouse mode")
+    func productionMouseCapturedFollowsTheMouseMode() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig, captureMouse: false)
+        let mouseCaptured = ReplyInlineEnvironment.production.mouseCaptured
+        #expect(!mouseCaptured(native), "the alternate screen alone leaves the mouse with Ghostty")
+        let capture = "\u{1B}[?1002h\u{1B}[?1006h"
+        capture.withCString { ghostty_surface_process_output(native, $0, UInt(capture.utf8.count)) }
+        #expect(mouseCaptured(native), "control: the program asked for the mouse")
+    }
+
+    @Test("A pane narrower than the toolbar: the span is cleared again, so no highlight is left")
+    func shiftJoinInANarrowPane() async throws {
+        let rig = try await makeRig(width: 50)
+        defer { finish(rig) }
+        // The same narrowing as `narrowPane`, and for the same reason.
+        rig.hosted.passwordInputIndicatorView.removeFromSuperview()
+        rig.window.setContentSize(NSSize(width: 50, height: 240))
+        rig.window.contentView?.layoutSubtreeIfNeeded()
+        rig.hosted.layoutSubtreeIfNeeded()
+        try #require(
+            rig.hosted.sessionContentFrame.width < ReplyInlinePlacement.toolbarSize.width,
+            "fixture: the pane is \(rig.hosted.sessionContentFrame.width) pt wide, not narrower than the toolbar"
+        )
+        let native = try enterFullScreenWithText(rig)
+        try dragBetweenCells(rig, native: native, from: (0, 1), to: (3, 1))
+        #expect(rig.world.logs.contains("shiftJoin selected=1 start=0,1 end=3,1"))
+        #expect(rig.controller.shown == nil)
+        #expect(rig.world.clearSelectionCalls == 1)
+        #expect(!ghostty_surface_has_selection(native))
+    }
+
+    @Test("Ghostty refuses a cell off the grid: selectSpan says false and leaves the clear to the hook")
+    func productionSelectSpanRefusesACellOffTheGrid() async throws {
+        let rig = try await makeRig()
+        defer { finish(rig) }
+        let native = try enterFullScreenWithText(rig)
+        let selectSpan = ReplyInlineEnvironment.production.selectSpan
+        #expect(!selectSpan(native, (UInt16.max, 1), (4, 2)), "the first cell is off the grid")
+        #expect(!ghostty_surface_has_selection(native))
+        #expect(!selectSpan(native, (6, 1), (UInt16.max, 2)), "the second cell is off the grid")
+        #expect(ghostty_surface_has_selection(native), "the first cell stays selected until the hook clears it")
+        #expect(selectSpan(native, (6, 1), (4, 2)), "control: both cells on the grid")
     }
 }

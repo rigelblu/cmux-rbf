@@ -11,13 +11,15 @@ extension GhosttyNSView {
     /// The decision is ``ReplyInlineTrigger``, which runs its checks cheapest
     /// first through the closures below, so a release that is not a selection
     /// never reads one. `⌘⇧` stays `#cm-89`'s (the decision's first check, on
-    /// the release flags `startReplyFromTerminalIfRequested` reads). This
-    /// only gathers the facts and acts on `.show`.
+    /// the release flags `startReplyFromTerminalIfRequested` reads). It gathers
+    /// the facts and acts on `.show`. A `cm-136.10` span it selected first is
+    /// cleared again whenever no toolbar comes up.
     func showReplyInlineIfRequested(
         with event: NSEvent,
         pressFlags: NSEvent.ModifierFlags,
         didDrag: Bool,
         clickCount: Int,
+        releaseSurfacePoint: NSPoint,
         surface: ghostty_surface_t
     ) {
         // First statement, as `startReplyFromTerminalIfRequested`'s is: `⌘⇧` is
@@ -31,6 +33,14 @@ extension GhosttyNSView {
             ?? pane.replyInlineEnvironmentForNewController
             ?? ReplyInlineEnvironment.production
         let panelID = terminalSurface.id
+        // `cm-136.10`: a drag the program kept (no Ghostty selection), that started
+        // without `⇧` and ends with it held, is selected by cell first, so the decision
+        // below reads that selection as it reads a `⇧`-drag's.
+        let spanSelected = selectShiftJoinedSpan(
+            event: event, didDrag: didDrag,
+            releaseSurfacePoint: releaseSurfacePoint,
+            environment: environment, panelID: panelID, surface: surface
+        )
         let decision = ReplyInlineTrigger.decide(ReplyInlineTriggerInput(
             releaseModifiers: event.modifierFlags,
             pressModifiers: pressFlags,
@@ -48,6 +58,8 @@ extension GhosttyNSView {
         ))
         switch decision {
         case .ignore(let reason):
+            // No highlight is left without a toolbar.
+            if spanSelected { environment.clearSelection(surface) }
             #if DEBUG
             // Only a release that made or changed a selection says why it was
             // turned away, so ordinary clicks log nothing.
@@ -59,11 +71,61 @@ extension GhosttyNSView {
             }
             #endif
         case .show(let passage):
-            pane.showReplyInline(passage, in: window) { [weak self] in
+            let shown = pane.showReplyInline(passage, in: window) { [weak self] in
                 guard let self, let surface = self.surface, environment.hasSelection(surface) else { return nil }
                 return environment.readSelection(self, surface)
             }
+            // A pane narrower than the toolbar mounts none.
+            if !shown, spanSelected { environment.clearSelection(surface) }
         }
+    }
+}
+
+extension GhosttyNSView {
+    /// `cm-136.10` — selects the drag's whole span when `ReplyInlineShiftJoin` says so.
+    /// `true` when it selected the span. When Ghostty refused a cell it clears what the
+    /// first cell selected, so no toolbar follows.
+    private func selectShiftJoinedSpan(
+        event: NSEvent,
+        didDrag: Bool,
+        releaseSurfacePoint: NSPoint,
+        environment: ReplyInlineEnvironment,
+        panelID: UUID,
+        surface: ghostty_surface_t
+    ) -> Bool {
+        // One read of the grid serves both cells.
+        var metrics: ReplyInlineShiftJoin.Metrics??
+        func cell(at point: NSPoint) -> (column: UInt16, row: UInt16)? {
+            if metrics == nil { metrics = .some(environment.spanMetrics(surface)) }
+            guard let grid = metrics ?? nil else { return nil }
+            return ReplyInlineShiftJoin.cell(at: point, metrics: grid)
+        }
+        // The flags `mouseDown` saw, not the gesture's: those read `[]` when the
+        // gesture was cancelled, which would pass for a press with no modifiers.
+        guard let press = pendingLeftMousePress else { return false }
+        guard let span = ReplyInlineShiftJoin.span(ReplyInlineShiftJoinInput(
+            pressFlags: press.flags,
+            releaseFlags: event.modifierFlags,
+            didDrag: didDrag,
+            settingEnabled: { environment.settingEnabled() },
+            hasSelection: { environment.hasSelection(surface) },
+            mouseCaptured: { environment.mouseCaptured(surface) },
+            isAgentPane: { environment.isAgentPane(panelID) },
+            pressCell: { cell(at: press.surfacePoint) },
+            releaseCell: { cell(at: releaseSurfacePoint) }
+        )) else { return false }
+        let selected = environment.selectSpan(
+            surface,
+            (span.startColumn, span.startRow),
+            (span.endColumn, span.endRow)
+        )
+        #if DEBUG
+        environment.log(
+            "shiftJoin selected=\(selected ? 1 : 0) start=\(span.startColumn),\(span.startRow) end=\(span.endColumn),\(span.endRow)"
+        )
+        #endif
+        if !selected { environment.clearSelection(surface) }
+        return selected
     }
 }
 

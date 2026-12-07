@@ -3432,6 +3432,7 @@
 		A5009001 /* ReplyAnnotationManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5009000 /* ReplyAnnotationManifest.swift */; };
 		69321CEE24F94B66B7ACFF00 /* ReplyAnnotationManifestRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80AAC9AD8364556A7D2FF00 /* ReplyAnnotationManifestRenderTests.swift */; };
 		C136B0000000000000000013 /* ReplyInlineAgentPaneRule.swift in Sources */ = {isa = PBXBuildFile; fileRef = C136A0000000000000000013 /* ReplyInlineAgentPaneRule.swift */; };
+		C136B0000000000000000020 /* ReplyInlineShiftJoin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C136A0000000000000000020 /* ReplyInlineShiftJoin.swift */; };
 		C136D0000000000000000007 /* ReplyInlineAgentPaneRuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C136C0000000000000000007 /* ReplyInlineAgentPaneRuleTests.swift */; };
 		C136E0000000000000000004 /* ReplyInlineDestination.swift in Sources */ = {isa = PBXBuildFile; fileRef = C136E0000000000000000003 /* ReplyInlineDestination.swift */; };
 		C136E0000000000000000006 /* ReplyInlineDestinationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C136E0000000000000000005 /* ReplyInlineDestinationTests.swift */; };
@@ -5187,6 +5188,7 @@
 		C65023ED467720B2AB197D56 /* AgentCacheClockCenterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */; };
 		453210C2AE73C3CD62B6632C /* UnreadQueueCacheOrderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE8BD59E9080B63939F93710 /* UnreadQueueCacheOrderTests.swift */; };
 		A4E21ABC0E5479A500943DEA /* UnreadQueueMarkPlaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */; };
+		0FBE6F3E88B4E3F04A537C83 /* ReplyInlineShiftJoinTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C33508ED24E30EDD14A49C66 /* ReplyInlineShiftJoinTests.swift */; };
 
 
 
@@ -8505,6 +8507,7 @@
 		A5009000 /* ReplyAnnotationManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/ReplyAnnotationManifest.swift; sourceTree = "<group>"; };
 		A80AAC9AD8364556A7D2FF00 /* ReplyAnnotationManifestRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyAnnotationManifestRenderTests.swift; sourceTree = "<group>"; };
 		C136A0000000000000000013 /* ReplyInlineAgentPaneRule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/ReplyInlineAgentPaneRule.swift; sourceTree = "<group>"; };
+		C136A0000000000000000020 /* ReplyInlineShiftJoin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/ReplyInlineShiftJoin.swift; sourceTree = "<group>"; };
 		C136C0000000000000000007 /* ReplyInlineAgentPaneRuleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyInlineAgentPaneRuleTests.swift; sourceTree = "<group>"; };
 		C136E0000000000000000003 /* ReplyInlineDestination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/ReplyInlineDestination.swift; sourceTree = "<group>"; };
 		C136E0000000000000000005 /* ReplyInlineDestinationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyInlineDestinationTests.swift; sourceTree = "<group>"; };
@@ -10248,6 +10251,7 @@
 		4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentCacheClockCenterTests.swift"; sourceTree = "<group>"; };
 		FE8BD59E9080B63939F93710 /* UnreadQueueCacheOrderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UnreadQueueCacheOrderTests.swift"; sourceTree = "<group>"; };
 		A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UnreadQueueMarkPlaceTests.swift"; sourceTree = "<group>"; };
+		C33508ED24E30EDD14A49C66 /* ReplyInlineShiftJoinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReplyInlineShiftJoinTests.swift"; sourceTree = "<group>"; };
 
 
 
@@ -12859,6 +12863,7 @@
 				C136A000000000000000000F /* ReplyInlineWorkspacePasteTarget.swift */,
 				C136A000000000000000000E /* ReplyInlineEnvironment.swift */,
 				C136A0000000000000000013 /* ReplyInlineAgentPaneRule.swift */,
+				C136A0000000000000000020 /* ReplyInlineShiftJoin.swift */,
 				C136A000000000000000000D /* ReplyInlineDismissal.swift */,
 				C136A000000000000000000C /* ReplyInlineEvent.swift */,
 				C136A000000000000000000B /* ReplyInlineDismissReason.swift */,
@@ -15533,6 +15538,7 @@
 				4A8E8E77587DD446CED0983E /* AgentCacheClockCenterTests.swift */,
 				FE8BD59E9080B63939F93710 /* UnreadQueueCacheOrderTests.swift */,
 				A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */,
+				C33508ED24E30EDD14A49C66 /* ReplyInlineShiftJoinTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -18134,6 +18140,7 @@
 				D36A00080000000000000001 /* RendererRealizationSurface.swift in Sources */,
 				A5009001 /* ReplyAnnotationManifest.swift in Sources */,
 				C136B0000000000000000013 /* ReplyInlineAgentPaneRule.swift in Sources */,
+				C136B0000000000000000020 /* ReplyInlineShiftJoin.swift in Sources */,
 				C136E0000000000000000004 /* ReplyInlineDestination.swift in Sources */,
 				C136B000000000000000000D /* ReplyInlineDismissal.swift in Sources */,
 				C136B000000000000000000B /* ReplyInlineDismissReason.swift in Sources */,
@@ -20848,6 +20855,7 @@
 				C136D0000000000000000002 /* ReplyInlinePlacementTests.swift in Sources */,
 				4F7A2C1E9B3D4A5E8C6F0A17 /* ReplyInlineSettingTests.swift in Sources */,
 				C136D0000000000000000005 /* ReplyInlineShellTests.swift in Sources */,
+				0FBE6F3E88B4E3F04A537C83 /* ReplyInlineShiftJoinTests.swift in Sources */,
 				C136D0000000000000000006 /* ReplyInlineToolbarLookTests.swift in Sources */,
 				C136D0000000000000000001 /* ReplyInlineTriggerTests.swift in Sources */,
 				D8850002D8850002D8850002 /* ReplyLabelMenuTests.swift in Sources */,

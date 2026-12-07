@@ -18,6 +18,16 @@ struct ReplyInlineEnvironment {
     var hasSelection: (ghostty_surface_t) -> Bool
     var readSelection: (GhosttyNSView, ghostty_surface_t) -> ReplyInlineSelectionGeometry?
     var grid: (ghostty_surface_t) -> ReplyInlineGridGeometry
+    /// `ghostty_surface_mouse_captured`: the program has the mouse (`cm-136.10`).
+    var mouseCaptured: (ghostty_surface_t) -> Bool
+    /// The grid in the space a point is mapped to a cell in; `nil` when it can't say (`cm-136.10`).
+    var spanMetrics: (ghostty_surface_t) -> ReplyInlineShiftJoin.Metrics?
+    /// Selects from the first cell to the second, as (column, row) pairs. `false` when
+    /// Ghostty refused either end. A refused second end leaves the first cell selected: the
+    /// caller clears it (`cm-136.10`).
+    var selectSpan: (ghostty_surface_t, (UInt16, UInt16), (UInt16, UInt16)) -> Bool
+    /// `ghostty_surface_clear_selection` (`cm-136.10`).
+    var clearSelection: (ghostty_surface_t) -> Void
     /// Where the passage goes when the button is clicked, for this window and
     /// the passage's pane (`cm-136.7`). `.replyPanel` labels the button
     /// `Add to reply`; every other state is `.prompt`, today's `Reply`.
@@ -83,6 +93,24 @@ struct ReplyInlineEnvironment {
                     paddingTop: metrics.padding_top
                 )
             },
+            mouseCaptured: { ghostty_surface_mouse_captured($0) },
+            spanMetrics: { surface in
+                var metrics = ghostty_surface_grid_metrics_s()
+                guard ghostty_surface_grid_metrics(surface, &metrics) else { return nil }
+                return ReplyInlineShiftJoin.Metrics(
+                    columns: metrics.columns,
+                    rows: metrics.rows,
+                    cellWidth: metrics.cell_width,
+                    cellHeight: metrics.cell_height,
+                    paddingLeft: metrics.padding_left,
+                    paddingTop: metrics.padding_top
+                )
+            },
+            selectSpan: { surface, start, end in
+                ghostty_surface_select_viewport_cell(surface, start.0, start.1)
+                    && ghostty_surface_set_selection_endpoint_viewport(surface, end.0, end.1, false)
+            },
+            clearSelection: { _ = ghostty_surface_clear_selection($0) },
             destination: { window, sourcePanelID in
                 guard let store = replyStore(holding: sourcePanelID) else { return .prompt }
                 return ReplyInlineDestination.resolve(
