@@ -6,6 +6,12 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.36.1 (2026-12-08) — #cm-126.21, #cm-126.24
+
+*Your outie follows your Mac's Light and Dark on the page already open, and you can turn the dots behind its posts off and on from the Command Palette.*
+
+The fork's version moves from v0.36.0 to v0.36.1. `#cm-136.10` (see the Reply button when you press ⇧ after you've started highlighting) is in this build too, included but not verified in this release; it gets its changelog line when `#cm-136` releases.
+
 ## 🟠⋯ Changed for End Users
 - 2026-12-07 - feat | turn the dots behind my outie's posts off from cmux's Command Palette (#cm-126.24). ⌘⇧P, "Disable Agent Pane Dots", takes the faint dotted background off every Agent Pane's post at once, the one on screen included, with no reload; "Enable Agent Pane Dots" brings them back. `cmux.json` sets it as `"browser": {"agentPaneDots": false}`. Other browser panes and websites keep their own background. Going back to a post you left before the switch can show its old background for a moment: its first frame after Back, or the picture that slides in during a two-finger swipe
 - 2026-12-06 - feat | see my outie in light or dark mode when I switch my Mac, on the page already open (#cm-126.21). An Agent Pane now follows cmux's Light/Dark whatever the browser theme (Settings › Themes) says, so the page it shows switches the moment cmux does, with no reload. Every other browser pane, and any tab or window an outie page opens, keeps that theme. A page shows both modes only once the `cmux-agent-pane` skill's update is live: it writes both palettes into a page made without `--theme`, and a Figma board in the page reloads in the new mode
