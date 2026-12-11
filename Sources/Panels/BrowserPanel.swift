@@ -9814,6 +9814,7 @@ extension BrowserPanel {
             to: webView
         )
         applyAgentPaneDotsIfNeeded() // cmux-rbf #cm-126.24: the dots follow the same entrances as the theme.
+        applyAgentPaneRecordBridgeIfNeeded() // cmux-rbf #cm-126.34: so does the Record button's handler.
     }
 
     private func scheduleDeveloperToolsRestoreRetry() {
