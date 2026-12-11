@@ -19,6 +19,7 @@ extension BrowserPanel {
         detachWebViewObservers()
         tearDownReactGrabMessageHandler(for: oldWebView, reason: reason)
         tearDownMediaPlaybackMessageHandler(for: oldWebView)
+        AgentPaneRecordBridge.uninstall(from: oldWebView) // cmux-rbf #cm-126.34: stops its event monitor and takes its handler off.
         tearDownPageRestoration(for: oldWebView)
         designModeController.webViewWillBeRemoved(oldWebView)
         webAuthnCoordinator.tearDown(from: oldWebView)

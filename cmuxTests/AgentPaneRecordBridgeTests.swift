@@ -309,6 +309,42 @@ struct AgentPaneRecordBridgeTests {
         #expect(reply(message(), core: second, at: 1_000.1, host: other) == .filled)
     }
 
+    // MARK: - The stripped set (Gemini finding 6)
+
+    @Test("(ab) every scalar the brief lists is stripped: C0, C1, U+2028, U+2029 and the five shell characters")
+    func everyListedScalarIsStripped() {
+        var listed = Array(0x00...0x1F) + Array(0x7F...0x9F) + [0x2028, 0x2029]
+        listed += "\"`$\\!".unicodeScalars.map { Int($0.value) }
+        for value in listed {
+            let scalar = String(UnicodeScalar(UInt32(value))!)
+            #expect(AgentPaneRecordRules.sanitized("a\(scalar)b") == "ab", "U+\(String(value, radix: 16, uppercase: true))")
+        }
+    }
+
+    @Test("(ac) format characters survive: an emoji's joiner, a zero-width space, a byte-order mark, a soft hyphen")
+    func formatCharactersSurvive() {
+        for part in ["dev \u{1F9D1}\u{200D}\u{1F4BB}", "a\u{200B}b", "a\u{FEFF}b", "a\u{00AD}b", "a\u{200C}b"] {
+            #expect(AgentPaneRecordRules.sanitized(part) == part, "\(part.unicodeScalars.map { String($0.value, radix: 16) })")
+        }
+    }
+
+    @Test("(ad) a part with a ZWJ emoji fills with its joiner, so `record --part` can match it")
+    func zwjEmojiPartFillsWhole() {
+        let host = FakeOwner()
+        let part = "dev \u{1F9D1}\u{200D}\u{1F4BB}"
+        #expect(reply(message(part: part), host: host) == .filled)
+        #expect(host.pasted == ["record the part \"\(part)\""])
+    }
+
+    @Test("(ae) a click exactly a second old is refused, one a hair younger is not")
+    func inputExactlyOneSecondOldIsRefused() {
+        let edge = FakeOwner()
+        #expect(reply(message(), lastInputAt: 999, at: 1_000, host: edge) == .refused)
+        #expect(edge.pasted.isEmpty)
+        let younger = FakeOwner()
+        #expect(reply(message(), lastInputAt: 999.001, at: 1_000, host: younger) == .filled)
+    }
+
     // MARK: - The words the page reads
 
     @Test("(aa) the four replies are exactly the words the page reads")
@@ -620,6 +656,81 @@ struct AgentPaneRecordWiringTests {
         #expect(bridge.monitor.isRunning)
         pane.ownedKind = nil
         #expect(!bridge.monitor.isRunning)
+    }
+
+    @Test("(15) a click is used up by `waiting`: the same click answers nothing more, a new click does")
+    func waitingUsesUpTheClick() async throws {
+        try await withFakeOwner { owner in
+            let pane = makeAgentPane()
+            defer { pane.close() }
+            _ = try await load("<html><body>outie</body></html>", into: pane)
+            let bridge = try #require(AgentPaneRecordBridge.bridge(on: pane.webView))
+            owner.state = .waiting
+            bridge.monitor.noteInput(at: bridge.now())
+            #expect(try await eval(postFill, in: pane) as? String == "waiting")
+            owner.state = .ready
+            #expect(try await eval(postFill, in: pane) as? String == "refused")
+            #expect(owner.pasted.isEmpty)
+            bridge.monitor.noteInput(at: bridge.now())
+            #expect(try await eval(postFill, in: pane) as? String == "filled")
+        }
+    }
+
+    @Test("(16) a click is used up by `no terminal`, and by a fill")
+    func noTerminalAndFillUseUpTheClick() async throws {
+        try await withFakeOwner { owner in
+            let pane = makeAgentPane()
+            defer { pane.close() }
+            _ = try await load("<html><body>outie</body></html>", into: pane)
+            let bridge = try #require(AgentPaneRecordBridge.bridge(on: pane.webView))
+            owner.state = .gone
+            bridge.monitor.noteInput(at: bridge.now())
+            #expect(try await eval(postFill, in: pane) as? String == "no terminal")
+            #expect(bridge.monitor.lastInputAt == nil)
+            owner.state = .ready
+            bridge.monitor.noteInput(at: bridge.now())
+            #expect(try await eval(postFill, in: pane) as? String == "filled")
+            #expect(bridge.monitor.lastInputAt == nil)
+        }
+    }
+
+    @Test("(17) a refused message does not use up the click: a bad part, then a good one, on one click")
+    func refusalKeepsTheClick() async throws {
+        try await withFakeOwner { owner in
+            let pane = makeAgentPane()
+            defer { pane.close() }
+            _ = try await load("<html><body>outie</body></html>", into: pane)
+            let bridge = try #require(AgentPaneRecordBridge.bridge(on: pane.webView))
+            bridge.monitor.noteInput(at: bridge.now())
+            let bad = "return await window.webkit.messageHandlers.cmuxAgentPane.postMessage({action: \"fillRecord\", part: \"\"})"
+            #expect(try await eval(bad, in: pane) as? String == "refused")
+            #expect(bridge.monitor.lastInputAt != nil)
+            #expect(try await eval(postFill, in: pane) as? String == "filled")
+            #expect(owner.pasted.count == 1)
+        }
+    }
+
+    @Test("(18) a web view torn down for replacement loses its bridge, and its monitor stops")
+    func teardownTakesTheBridgeOff() throws {
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        let old = pane.webView
+        let bridge = try #require(AgentPaneRecordBridge.bridge(on: old))
+        #expect(bridge.monitor.isRunning)
+        pane.tearDownWebViewBeforeReplacement(old, reason: "test")
+        #expect(AgentPaneRecordBridge.bridge(on: old) == nil)
+        #expect(!bridge.monitor.isRunning)
+    }
+
+    @Test("(19) uninstalling from another web view that shares the controller leaves this one's bridge")
+    func uninstallFromAnotherWebViewIsRefused() throws {
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        let bridge = try #require(AgentPaneRecordBridge.bridge(on: pane.webView))
+        let other = WKWebView(frame: .zero, configuration: pane.webView.configuration)
+        AgentPaneRecordBridge.uninstall(from: other)
+        #expect(AgentPaneRecordBridge.bridge(on: pane.webView) === bridge)
+        #expect(bridge.monitor.isRunning)
     }
 
     @Test("(10) a page that posts with no click anywhere gets refused and nothing is pasted (Scenario 154 a, in unit form)")

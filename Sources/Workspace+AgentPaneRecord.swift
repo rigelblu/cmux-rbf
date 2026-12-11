@@ -18,6 +18,15 @@ enum AgentPaneRecordReply: String, Equatable, Sendable {
     case noTerminal = "no terminal"
     case waiting
     case refused
+
+    /// Whether the reply used up the click or key press it answered: it reached the terminal's own state. A refusal
+    /// leaves the click for the page's next, valid message.
+    var usesUpInput: Bool {
+        switch self {
+        case .filled, .noTerminal, .waiting: true
+        case .refused: false
+        }
+    }
 }
 
 /// What the owner terminal is doing, as far as a fill is concerned.
@@ -35,7 +44,6 @@ protocol AgentPaneRecordHost: AnyObject {
     func ownerState() -> AgentPaneRecordOwner
     /// Pastes `text` into the owner's prompt, no newline, no Return. `false` when it could not be delivered.
     func paste(_ text: String) -> Bool
-    /// Moves his keyboard to the owner terminal.
     func focusOwner()
 }
 
@@ -48,14 +56,21 @@ enum AgentPaneRecordRules {
     static let fillInterval: TimeInterval = 1
     static let partLimit = 40
 
-    /// What zsh still reads inside double quotes, so a Return in a bare shell runs only `record`.
-    private static let shellSensitive = CharacterSet(charactersIn: "\"`$\\!\u{2028}\u{2029}")
-    private static let stripped = CharacterSet.controlCharacters.union(shellSensitive)
+    /// The scalars stripped from a part: C0 and C1 controls, U+2028, U+2029, and what zsh still reads inside double quotes
+    /// (`"`, `` ` ``, `$`, `\`, `!`), so a Return in a bare shell runs only `record`. Never Unicode format characters: an
+    /// emoji's joiner must survive. The same set `record --part` strips (`BUTTON_STRIP` in the cmux-agent-pane skill's
+    /// pane.py): change both together, or a button-started Record can't find its part.
+    private static func isStripped(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00...0x1F, 0x7F...0x9F, 0x2028, 0x2029: true
+        default: scalar == "\"" || scalar == "`" || scalar == "$" || scalar == "\\" || scalar == "!"
+        }
+    }
 
-    /// `part` without control characters and `"`, `` ` ``, `$`, `\` and `!`, or `nil` unless 1 to 40 characters are left.
+    /// `part` without the stripped scalars, or `nil` unless 1 to 40 characters are left.
     static func sanitized(_ part: String) -> String? {
         var kept = String.UnicodeScalarView()
-        kept.append(contentsOf: part.unicodeScalars.filter { !stripped.contains($0) })
+        kept.append(contentsOf: part.unicodeScalars.filter { !isStripped($0) })
         let text = String(kept)
         return (1...partLimit).contains(text.count) ? text : nil
     }
@@ -64,11 +79,12 @@ enum AgentPaneRecordRules {
         "record the part \"\(part)\""
     }
 
-    /// Whether the last click or key press cmux saw was in the second before the message.
+    /// Whether the last click or key press cmux saw was less than a second before the message, so one click at the exact edge
+    /// can't pass beside a fill a second later.
     static func inputIsFresh(lastInputAt: TimeInterval?, now: TimeInterval) -> Bool {
         guard let lastInputAt else { return false }
         let age = now - lastInputAt
-        return age >= 0 && age <= inputWindow
+        return age >= 0 && age < inputWindow
     }
 
     /// Whether a terminal shows Needs permission or Needs input by either source cmux keeps for it: the program's own report
@@ -131,7 +147,13 @@ final class AgentPaneRecordInputMonitor {
     }
 
     deinit {
-        if let token { NSEvent.removeMonitor(token) }
+        guard let token else { return }
+        if Thread.isMainThread {
+            NSEvent.removeMonitor(token)
+        } else {
+            // A controller released off the main thread must not call AppKit from there.
+            DispatchQueue.main.async { NSEvent.removeMonitor(token) }
+        }
     }
 
     var isRunning: Bool { token != nil }
@@ -149,6 +171,11 @@ final class AgentPaneRecordInputMonitor {
     func stop() {
         if let token { NSEvent.removeMonitor(token) }
         token = nil
+    }
+
+    /// Forgets the click or key press: the reply it was answering used it up.
+    func consumeInput() {
+        lastInputAt = nil
     }
 
     /// Records an input at `time` (system uptime), the clock `NSEvent.timestamp` and ``AgentPaneRecordBridge/now`` share.
@@ -215,9 +242,10 @@ final class AgentPaneRecordBridge: NSObject, WKScriptMessageHandlerWithReply {
         bridge.monitor.start()
     }
 
-    /// Takes the handler off `webView`. A web view that never had one is left alone.
+    /// Takes the handler off `webView`. A web view that never had one is left alone, and so is a bridge that belongs to another
+    /// web view sharing the controller (a popup shares its opener's).
     static func uninstall(from webView: WKWebView) {
-        guard let existing = bridge(on: webView) else { return }
+        guard let existing = bridge(on: webView), existing.webView == nil || existing.webView === webView else { return }
         let controller = webView.configuration.userContentController
         controller.removeScriptMessageHandler(forName: AgentPaneRecordRules.handlerName, contentWorld: .page)
         existing.monitor.stop()
@@ -253,6 +281,7 @@ final class AgentPaneRecordBridge: NSObject, WKScriptMessageHandlerWithReply {
             "arrival=\(String(format: "%.3f", arrival)) reply=\(reply.rawValue)"
         )
         #endif
+        if reply.usesUpInput { monitor.consumeInput() }
         replyHandler(reply.rawValue, nil)
     }
 }
