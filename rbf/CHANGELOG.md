@@ -6,6 +6,15 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.36.2 (2026-12-11) — #cm-126.34
+
+*Keep a part of your outie as a private claude.ai artifact that outlives Clear and a closed pane, starting from a Record button in its list.*
+
+The fork's version moves from v0.36.1 to v0.36.2.
+
+## 🟠⋯ Changed for End Users
+- 2026-12-11 - feat | keep my outie's history after Clear or a closed pane, recorded as a permanent Claude artifact that I or others can open later (#cm-126.34). Each part in an Agent Pane's list has a Record button beside Clear ("Record to history"). A click fills the prompt of the terminal beside that outie with `record the part "<part>"`, and you press Return yourself. The agent then publishes that part's posts, each with its list beside it, as one private artifact in your claude.ai, and posts the link back in the part; recording the same part again updates the same link. cmux fills the prompt only within a second of your own click or key press, never from a page's own script, and not while the terminal is running something. The rest of Record lives in the `cmux-agent-pane` skill, whose update went live on 2026-12-11
+
 # 🔵⋯ v0.36.1 (2026-12-08) — #cm-126.21, #cm-126.24
 
 *Your outie follows your Mac's Light and Dark on the page already open, and you can turn the dots behind its posts off and on from the Command Palette.*
