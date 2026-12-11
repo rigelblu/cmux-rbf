@@ -975,6 +975,18 @@ enum CommandPaletteSettingsToggleCommands {
                 defaultValue: SettingCatalog().browser.askWhereToSaveDownloads.defaultValue,
                 defaultsKey: SettingCatalog().browser.askWhereToSaveDownloads.userDefaultsKey
             ),
+            // cmux-rbf #cm-126.24: the faint dots behind an Agent Pane's posts.
+            CommandPaletteSettingToggleDescriptor(
+                commandId: commandIdPrefix + "agentPaneDots",
+                settingsKey: "browser.agentPaneDots",
+                title: {
+                    String(localized: "settings.browser.agentPaneDots", defaultValue: "Agent Pane Dots")
+                },
+                sectionTitle: browser,
+                keywords: ["browser.agentPaneDots", "dots", "outie", "agent", "pane", "background"],
+                defaultValue: SettingCatalog().browser.agentPaneDots.defaultValue,
+                defaultsKey: SettingCatalog().browser.agentPaneDots.userDefaultsKey
+            ),
             CommandPaletteSettingToggleDescriptor(
                 commandId: commandIdPrefix + "openTerminalLinksInCmuxBrowser",
                 settingsKey: "browser.openTerminalLinksInCmuxBrowser",

@@ -37,6 +37,50 @@ enum AgentPaneMark {
         isAgentPane ? .system : stored
     }
 
+    /// cmux-rbf #cm-126.24: an Agent Pane with Agent Pane Dots off hides the dots its posts draw.
+    static func hidesDots(isAgentPane: Bool, dotsOn: Bool) -> Bool {
+        isAgentPane && !dotsOn
+    }
+
+    /// cmux-rbf #cm-126.24: the page script that hides (`true`) or shows the dots, on a `file:` page only.
+    ///
+    /// The first line carries the marker and the state, so a panel reads which state a user script holds from its source alone
+    /// (``dotsScriptState(source:)``). The style is `:root body{background-image:none!important}`: the skill's own rule is
+    /// `:root body{background-image:radial-gradient(…)}`, set after `html body{background:…}`, and `!important` beats it wherever
+    /// the style lands, which at document start is before the page's own `<style>`. The colour, set by the `background`
+    /// shorthand, stays. `document.head` is null at document start, so the style goes on `document.head || document.documentElement`.
+    static func dotsScript(hidden: Bool) -> String {
+        let body = hidden
+            ? """
+              var s=document.getElementById(id);
+              if(!s){s=document.createElement('style');s.id=id;s.textContent=':root body{background-image:none!important}';(document.head||document.documentElement).appendChild(s);}
+              """
+            : """
+              var s=document.getElementById(id);
+              if(s){s.remove();}
+              """
+        return """
+            /*\(dotsScriptMarker):\(hidden ? dotsScriptHiddenState : dotsScriptShownState)*/
+            (function(){
+            if(location.protocol!=='file:'){return;}
+            var id='cmux-agent-pane-dots-off';
+            \(body)
+            })();
+            """
+    }
+
+    /// The marker every dots script's source opens with.
+    static let dotsScriptMarker = "cmux-agent-pane-dots"
+    private static let dotsScriptHiddenState = "hidden"
+    private static let dotsScriptShownState = "shown"
+
+    /// The state a dots script holds, read from its source: `true` hidden, `false` shown, `nil` not a dots script.
+    static func dotsScriptState(source: String) -> Bool? {
+        if source.hasPrefix("/*\(dotsScriptMarker):\(dotsScriptHiddenState)*/") { return true }
+        if source.hasPrefix("/*\(dotsScriptMarker):\(dotsScriptShownState)*/") { return false }
+        return nil
+    }
+
     /// The panes `owner` owns among `candidates`, in the order given.
     static func panes(ownedBy owner: UUID, among candidates: [Candidate]) -> [UUID] {
         candidates

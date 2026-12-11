@@ -89,6 +89,13 @@ public struct BrowserCatalogSection: SettingCatalogSection {
         userDefaultsKey: "browserShowLinkHoverURL"
     )
 
+    /// cmux-rbf #cm-126.24: the faint dots behind an Agent Pane's posts. No Settings-window row: the Command Palette toggles it.
+    public let agentPaneDots = DefaultsKey<Bool>(
+        id: "browser.agentPaneDots",
+        defaultValue: true,
+        userDefaultsKey: "browserAgentPaneDots"
+    )
+
     public let openTerminalLinksInCmuxBrowser = DefaultsKey<Bool>(
         id: "browser.openTerminalLinksInCmuxBrowser",
         defaultValue: true,
