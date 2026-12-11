@@ -515,6 +515,10 @@ enum BrowserSettingsFileMapping {
             defaultsKey: SettingCatalog().browser.showLinkHoverURL.userDefaultsKey
         ),
         .init(
+            jsonKey: "agentPaneDots", // cmux-rbf #cm-126.24
+            defaultsKey: SettingCatalog().browser.agentPaneDots.userDefaultsKey
+        ),
+        .init(
             jsonKey: "openTerminalLinksInCmuxBrowser",
             defaultsKey: BrowserLinkOpenSettings.openTerminalLinksInCmuxBrowserKey
         ),

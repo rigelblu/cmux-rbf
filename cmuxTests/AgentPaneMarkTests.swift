@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import WebKit
 
 #if canImport(cmux_DEV)
 @testable import cmux_DEV
@@ -521,6 +522,27 @@ struct AgentPaneMarkTests {
     func plainPaneStoredSystemKeepsSystem() {
         #expect(AgentPaneMark.browserThemeMode(stored: .system, isAgentPane: false) == .system)
     }
+
+    // cmux-rbf #cm-126.24: hidesDots is true only for an Agent Pane with the setting off.
+    @Test("hidesDots: an Agent Pane with the dots off hides them")
+    func agentPaneDotsOffHides() {
+        #expect(AgentPaneMark.hidesDots(isAgentPane: true, dotsOn: false))
+    }
+
+    @Test("hidesDots: an Agent Pane with the dots on shows them")
+    func agentPaneDotsOnShows() {
+        #expect(!AgentPaneMark.hidesDots(isAgentPane: true, dotsOn: true))
+    }
+
+    @Test("hidesDots: a plain pane with the dots off hides nothing")
+    func plainPaneDotsOffHidesNothing() {
+        #expect(!AgentPaneMark.hidesDots(isAgentPane: false, dotsOn: false))
+    }
+
+    @Test("hidesDots: a plain pane with the dots on hides nothing")
+    func plainPaneDotsOnHidesNothing() {
+        #expect(!AgentPaneMark.hidesDots(isAgentPane: false, dotsOn: true))
+    }
 }
 
 // These panels stay out of any view: BrowserPanelView re-applies the theme on every appear, which would pass these tests
@@ -619,5 +641,604 @@ struct AgentPaneThemeWiringTests {
         let pane = try figmaSwitchedPanel(kind: nil)
         defer { pane.close() }
         #expect(pane.webView.appearance?.name == .darkAqua)
+    }
+}
+
+// cmux-rbf #cm-126.24: the page script, in a real WKWebView on a page that carries the skill's rules.
+@MainActor
+final class AgentPaneDotsPageLoader: NSObject, WKNavigationDelegate {
+    private var completion: CheckedContinuation<Void, Error>?
+
+    /// The skill's two background rules, in the order a post carries them: `.21`'s `html body` colour, then the dots.
+    static let pageHTML = """
+        <!doctype html><html><head><style>
+        html body{background:#1e1e1e}
+        :root body{background-image:radial-gradient(circle,light-dark(#f6f6f6,#242424) 0 1.1px,transparent 1.6px);background-size:12.5px 12.5px}
+        </style></head><body>Post</body></html>
+        """
+
+    static func writePage(named name: String = "post.html", html: String = pageHTML) throws -> (file: URL, folder: URL) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-dots-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        try html.write(to: file, atomically: true, encoding: .utf8)
+        return (file, folder)
+    }
+
+    func loadFile(_ webView: WKWebView, file: URL, folder: URL) async throws {
+        try await wait(webView) { webView.loadFileURL(file, allowingReadAccessTo: folder) }
+    }
+
+    func loadHTML(_ webView: WKWebView, html: String, baseURL: URL?) async throws {
+        try await wait(webView) { webView.loadHTMLString(html, baseURL: baseURL) }
+    }
+
+    private var expected: WKNavigation?
+
+    func wait(_ webView: WKWebView, start: () -> WKNavigation?) async throws {
+        let previous = webView.navigationDelegate
+        defer { webView.navigationDelegate = previous; expected = nil }
+        webView.navigationDelegate = self
+        let deadline = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            completion?.resume(throwing: URLError(.timedOut))
+            completion = nil
+        }
+        defer { deadline.cancel() }
+        try await withCheckedThrowingContinuation { continuation in
+            completion = continuation
+            expected = start()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard navigation === expected else { return }
+        completion?.resume()
+        completion = nil
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard navigation === expected else { return }
+        completion?.resume(throwing: error)
+        completion = nil
+    }
+}
+
+@MainActor
+@Suite("AgentPaneDotsScript", .serialized)
+struct AgentPaneDotsScriptTests {
+
+    private func backgroundImage(_ view: WKWebView) async throws -> String {
+        try await view.evaluateJavaScript("getComputedStyle(document.body).backgroundImage") as? String ?? "<nil>"
+    }
+
+    private func backgroundColor(_ view: WKWebView) async throws -> String {
+        try await view.evaluateJavaScript("getComputedStyle(document.body).backgroundColor") as? String ?? "<nil>"
+    }
+
+    private func styleCount(_ view: WKWebView) async throws -> Int {
+        try await view.evaluateJavaScript("document.querySelectorAll('#cmux-agent-pane-dots-off').length") as? Int ?? -1
+    }
+
+    @Test("a file: page: dots at first, none after hidden, dots again after shown, colour held all three times")
+    func filePageHidesAndShowsTheDots() async throws {
+        let page = try AgentPaneDotsPageLoader.writePage()
+        defer { try? FileManager.default.removeItem(at: page.folder) }
+        let loader = AgentPaneDotsPageLoader()
+        let view = WKWebView(frame: .init(x: 0, y: 0, width: 400, height: 300))
+        try await loader.loadFile(view, file: page.file, folder: page.folder)
+
+        let first = try await backgroundImage(view)
+        #expect(first.contains("radial-gradient"), "before: \(first)")
+        #expect(try await backgroundColor(view) == "rgb(30, 30, 30)")
+
+        _ = try await view.evaluateJavaScript(AgentPaneMark.dotsScript(hidden: true))
+        let hidden = try await backgroundImage(view)
+        #expect(hidden == "none", "hidden: \(hidden)")
+        #expect(try await backgroundColor(view) == "rgb(30, 30, 30)")
+
+        _ = try await view.evaluateJavaScript(AgentPaneMark.dotsScript(hidden: false))
+        let shown = try await backgroundImage(view)
+        #expect(shown.contains("radial-gradient"), "shown again: \(shown)")
+        #expect(try await backgroundColor(view) == "rgb(30, 30, 30)")
+    }
+
+    @Test("hidden run twice leaves one style element")
+    func hiddenTwiceLeavesOneStyle() async throws {
+        let page = try AgentPaneDotsPageLoader.writePage()
+        defer { try? FileManager.default.removeItem(at: page.folder) }
+        let loader = AgentPaneDotsPageLoader()
+        let view = WKWebView(frame: .init(x: 0, y: 0, width: 400, height: 300))
+        try await loader.loadFile(view, file: page.file, folder: page.folder)
+        _ = try await view.evaluateJavaScript(AgentPaneMark.dotsScript(hidden: true))
+        _ = try await view.evaluateJavaScript(AgentPaneMark.dotsScript(hidden: true))
+        #expect(try await styleCount(view) == 1)
+    }
+
+    @Test("a page that is not a file: page keeps its dots after hidden")
+    func webPageKeepsItsDots() async throws {
+        let loader = AgentPaneDotsPageLoader()
+        let view = WKWebView(frame: .init(x: 0, y: 0, width: 400, height: 300))
+        try await loader.loadHTML(view, html: AgentPaneDotsPageLoader.pageHTML, baseURL: URL(string: "https://example.invalid/"))
+        _ = try await view.evaluateJavaScript(AgentPaneMark.dotsScript(hidden: true))
+        let image = try await backgroundImage(view)
+        #expect(image.contains("radial-gradient"), "after hidden on https: \(image)")
+        #expect(try await styleCount(view) == 0)
+    }
+
+    @Test("a new post: the script as a document-start user script takes the dots off from load")
+    func documentStartScriptHidesOnLoad() async throws {
+        let page = try AgentPaneDotsPageLoader.writePage()
+        defer { try? FileManager.default.removeItem(at: page.folder) }
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: AgentPaneMark.dotsScript(hidden: true), injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        let view = WKWebView(frame: .init(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+        let loader = AgentPaneDotsPageLoader()
+        try await loader.loadFile(view, file: page.file, folder: page.folder)
+        let image = try await backgroundImage(view)
+        #expect(image == "none", "after load: \(image)")
+        #expect(try await backgroundColor(view) == "rgb(30, 30, 30)")
+    }
+}
+
+// cmux-rbf #cm-126.24: the palette entry and its registrations, reached by string so each test compiles before the code.
+// @MainActor: `descriptors`' initializer has a stack frame too large for a cooperative-pool thread (SIGBUS, "Thread stack size exceeded"); the main thread's stack holds it.
+@MainActor
+@Suite("AgentPaneDotsSetting", .serialized)
+struct AgentPaneDotsSettingTests {
+    private static let key = "browserAgentPaneDots"
+    private static let settingsFileBackupsDefaultsKey = "cmux.settingsFile.backups.v1"
+    private static let importedManagedDefaultsKey = "cmux.settingsFile.importedManagedDefaults.v1"
+
+    @Test("the palette holds the Agent Pane Dots toggle: Disable while on, Enable while off, flipping browserAgentPaneDots")
+    func paletteToggleFlipsTheSetting() throws {
+        let descriptor = try #require(CommandPaletteSettingsToggleCommands.descriptor(commandId: "palette.toggleSetting.agentPaneDots"))
+        let suiteName = "cm-126.24-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(descriptor.commandTitle(defaults: defaults) == "Disable Agent Pane Dots")
+        descriptor.toggle(defaults: defaults, notificationCenter: NotificationCenter())
+        #expect(defaults.object(forKey: Self.key) as? Bool == false)
+        #expect(descriptor.commandTitle(defaults: defaults) == "Enable Agent Pane Dots")
+        #expect(descriptor.commandSubtitle(defaults: defaults) == "Browser • Off")
+    }
+
+    @Test("the palette toggle names browser.agentPaneDots and its keywords")
+    func paletteToggleKeywords() throws {
+        let descriptor = try #require(CommandPaletteSettingsToggleCommands.descriptor(commandId: "palette.toggleSetting.agentPaneDots"))
+        #expect(descriptor.settingsKey == "browser.agentPaneDots")
+        #expect(descriptor.keywords == ["browser.agentPaneDots", "dots", "outie", "agent", "pane", "background"])
+    }
+
+    @Test("cmux.json {browser: {agentPaneDots: false}} turns browserAgentPaneDots off")
+    func settingsFileTurnsTheDotsOff() throws {
+        let defaults = UserDefaults.standard
+        let keys = [Self.key, Self.settingsFileBackupsDefaultsKey, Self.importedManagedDefaultsKey]
+        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
+        for key in keys { defaults.removeObject(forKey: key) }
+        defer {
+            for (key, value) in saved {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        let directoryURL = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-dots-settings-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let settingsFileURL = directoryURL.appendingPathComponent("cmux.json", isDirectory: false)
+        try #"{"browser": {"agentPaneDots": false}}"#.write(to: settingsFileURL, atomically: true, encoding: .utf8)
+
+        _ = KeyboardShortcutSettingsFileStore(
+            primaryPath: settingsFileURL.path,
+            fallbackPath: nil,
+            additionalFallbackPaths: [],
+            startWatching: false
+        )
+
+        #expect(defaults.object(forKey: Self.key) as? Bool == false)
+    }
+
+    @Test("supportedSettingsJSONPaths holds browser.agentPaneDots")
+    func supportedPathsHoldTheKey() {
+        #expect(CmuxSettingsFileStore.supportedSettingsJSONPaths.contains("browser.agentPaneDots"))
+    }
+}
+
+// cmux-rbf #cm-126.24: a real BrowserPanel keeps the right dots script on its current web view at every entrance. These panels
+// stay out of any view, as AgentPaneThemeWiring's do. The setting is read from a scratch suite through
+// `AgentPaneDotsSettings.defaults`; `scratch.set` writes it and posts the monitor's notification, which is what the monitor does.
+@MainActor
+@Suite("AgentPaneDotsWiring", .serialized)
+struct AgentPaneDotsWiringTests {
+
+    private static let key = "browserAgentPaneDots"
+
+    private final class Scratch {
+        let name = "cm-126.24-\(UUID().uuidString)"
+        let defaults: UserDefaults
+        private let previous: UserDefaults
+
+        @MainActor
+        init(dotsOn: Bool?) {
+            defaults = UserDefaults(suiteName: name)!
+            if let dotsOn { defaults.set(dotsOn, forKey: AgentPaneDotsWiringTests.key) }
+            previous = AgentPaneDotsSettings.defaults
+            AgentPaneDotsSettings.defaults = defaults
+        }
+
+        @MainActor
+        func set(_ on: Bool) {
+            defaults.set(on, forKey: AgentPaneDotsWiringTests.key)
+            NotificationCenter.default.post(name: AgentPaneDotsMonitor.didChangeNotification, object: nil)
+        }
+
+        @MainActor
+        func restore() {
+            AgentPaneDotsSettings.defaults = previous
+            defaults.removePersistentDomain(forName: name)
+        }
+    }
+
+    private func makePane() -> BrowserPanel {
+        BrowserPanel(workspaceId: UUID(), renderInitialNavigation: false, websiteDataStore: .nonPersistent())
+    }
+
+    private func makeAgentPane() -> BrowserPanel {
+        let pane = makePane()
+        pane.ownerTerminalSurfaceId = UUID()
+        pane.ownedKind = .agentPane
+        return pane
+    }
+
+    /// The states of the dots scripts on the current web view's controller: `true` hidden, `false` shown.
+    private func states(_ pane: BrowserPanel) -> [Bool] {
+        pane.webView.configuration.userContentController.userScripts.compactMap {
+            AgentPaneMark.dotsScriptState(source: $0.source)
+        }
+    }
+
+    private func dotScripts(_ pane: BrowserPanel) -> [ObjectIdentifier] {
+        pane.webView.configuration.userContentController.userScripts
+            .filter { AgentPaneMark.dotsScriptState(source: $0.source) != nil }
+            .map(ObjectIdentifier.init)
+    }
+
+    @Test("(a) a plain pane with the setting off carries no script")
+    func plainPaneCarriesNone() {
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        let pane = makePane()
+        defer { pane.close() }
+        scratch.set(false)
+        #expect(states(pane) == [])
+    }
+
+    @Test("(b) owner set, then the Agent Pane kind, setting off: one hidden script")
+    func ownerThenKindHides() {
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        let pane = makePane()
+        defer { pane.close() }
+        pane.ownerTerminalSurfaceId = UUID()
+        pane.ownedKind = .agentPane
+        #expect(states(pane) == [true])
+    }
+
+    @Test("(c) the Agent Pane kind first, then the owner, setting off: one hidden script")
+    func kindThenOwnerHides() {
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        let pane = makePane()
+        defer { pane.close() }
+        pane.ownedKind = .agentPane
+        pane.ownerTerminalSurfaceId = UUID()
+        #expect(states(pane) == [true])
+    }
+
+    @Test("(d) an Agent Pane, setting turned off, then on: one script, shown")
+    func turnedOffThenOn() {
+        let scratch = Scratch(dotsOn: true)
+        defer { scratch.restore() }
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        #expect(states(pane) == [])
+        scratch.set(false)
+        #expect(states(pane) == [true])
+        scratch.set(true)
+        #expect(states(pane) == [false])
+    }
+
+    @Test("(e) the same value written twice changes nothing more")
+    func theSameValueTwiceChangesNothing() {
+        let scratch = Scratch(dotsOn: true)
+        defer { scratch.restore() }
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        scratch.set(false)
+        let first = dotScripts(pane)
+        scratch.set(false)
+        #expect(first.count == 1)
+        #expect(dotScripts(pane) == first, "the second write replaced the script")
+        #expect(states(pane) == [true])
+    }
+
+    @Test("(f) an Agent Pane whose kind is cleared, setting off: one script, shown")
+    func clearedKindShows() {
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        #expect(states(pane) == [true])
+        pane.ownedKind = nil
+        #expect(states(pane) == [false])
+    }
+
+    @Test("(g) a web view swapped in by replaceWebViewPreservingState carries exactly one hidden script")
+    func swappedWebViewCarriesOneHiddenScript() throws {
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        let original = pane.webView
+        try #require(
+            pane.replaceWebViewPreservingState(
+                from: original,
+                websiteDataStore: .nonPersistent(),
+                reason: "test.swap",
+                restoreAfterReplacement: false
+            ),
+            "fixture: the swap did not happen"
+        )
+        try #require(pane.webView !== original, "fixture: the web view is the same one")
+        #expect(states(pane) == [true])
+    }
+
+    @Test("(h) after a hidden tab's discard and restore: exactly one hidden script")
+    func discardAndRestoreCarryOneHiddenScript() {
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        let original = pane.webView
+        pane.noteWebViewVisibility(false, reason: "test.hidden")
+        _ = pane.debugDiscardForTesting(force: true)
+        #expect(pane.webView !== original, "fixture: the discard kept the web view")
+        #expect(states(pane) == [true], "after the discard")
+        _ = pane.restoreDiscardedWebViewIfNeeded(reason: "test.restore")
+        #expect(states(pane) == [true], "after the restore")
+    }
+
+    private final class PostCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+        func bump() { lock.lock(); value += 1; lock.unlock() }
+    }
+
+    @Test("(i) the monitor posts once for a real change and not for an unrelated write")
+    func monitorPostsOnlyForARealChange() async throws {
+        let scratch = Scratch(dotsOn: true)
+        defer { scratch.restore() }
+        let center = NotificationCenter()
+        let monitor = AgentPaneDotsMonitor(defaults: scratch.defaults, notificationCenter: center)
+        let counter = PostCounter()
+        let observer = center.addObserver(forName: AgentPaneDotsMonitor.didChangeNotification, object: nil, queue: nil) { _ in
+            counter.bump()
+        }
+        defer { center.removeObserver(observer) }
+
+        scratch.defaults.set("x", forKey: "cm-126.24.unrelated")
+        center.post(name: UserDefaults.didChangeNotification, object: scratch.defaults)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(counter.count == 0, "an unrelated write posted")
+
+        scratch.defaults.set(false, forKey: Self.key)
+        center.post(name: UserDefaults.didChangeNotification, object: scratch.defaults)
+        for _ in 0..<100 where counter.count == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(counter.count == 1, "a real change posted \(counter.count) times")
+
+        center.post(name: UserDefaults.didChangeNotification, object: scratch.defaults)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(counter.count == 1, "a write that changed nothing posted again")
+        withExtendedLifetime(monitor) {}
+    }
+
+    // MARK: pages on a real pane
+
+    private func page(_ name: String, in folder: URL) throws -> URL {
+        let html = AgentPaneDotsPageLoader.pageHTML.replacingOccurrences(
+            of: "<body>Post</body>",
+            with: "<body>\(name)<script>window.__mark='\(name)';window.addEventListener('pageshow',function(e){window.__persisted=e.persisted;});</script></body>"
+        )
+        let file = folder.appendingPathComponent("\(name).html")
+        try html.write(to: file, atomically: true, encoding: .utf8)
+        return file
+    }
+
+    private func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-dots-wiring-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func load(_ pane: BrowserPanel, _ file: URL, in folder: URL) async throws {
+        pane.webView.loadFileURL(file, allowingReadAccessTo: folder)
+        try await settle(pane, on: file)
+    }
+
+    private func settle(_ pane: BrowserPanel, on file: URL) async throws {
+        for _ in 0..<400 {
+            if pane.webView.url?.lastPathComponent == file.lastPathComponent && !pane.webView.isLoading { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        // The panel's didFinish runs its script a moment after isLoading clears.
+        try await Task.sleep(for: .milliseconds(250))
+        try #require(pane.webView.url?.lastPathComponent == file.lastPathComponent, "fixture: \(file.lastPathComponent) did not load")
+    }
+
+    private func read(_ pane: BrowserPanel, _ code: String) async throws -> String {
+        let value = try await pane.webView.evaluateJavaScript(code)
+        return value.map { "\($0)" } ?? "<nil>"
+    }
+
+    private func image(_ pane: BrowserPanel) async throws -> String {
+        try await read(pane, "getComputedStyle(document.body).backgroundImage")
+    }
+
+    @Test("(j) turned on with no reload, the post on screen has its dots; Back to a cached post puts it right too")
+    func turningOnPutsTheScreenAndTheCachedPostRight() async throws {
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = try page("a", in: folder)
+        let b = try page("b", in: folder)
+
+        try await load(pane, a, in: folder)
+        #expect(try await image(pane) == "none", "A with the dots off")
+        try await load(pane, b, in: folder)
+        #expect(try await image(pane) == "none", "B with the dots off")
+        let origin = try await read(pane, "String(performance.timeOrigin)")
+
+        scratch.set(true)
+        try await Task.sleep(for: .milliseconds(250))
+        let onScreen = try await image(pane)
+        #expect(onScreen.contains("radial-gradient"), "B after the flip: \(onScreen)")
+        #expect(try await read(pane, "window.__mark") == "b", "B was reloaded: its mark is gone")
+        #expect(try await read(pane, "String(performance.timeOrigin)") == origin, "B was reloaded: a new document")
+
+        pane.goBack()
+        try await settle(pane, on: a)
+        let persisted = try await read(pane, "String(window.__persisted)")
+        let cached = try await image(pane)
+        #expect(persisted == "true", "A came back by a reload, not from WebKit's cache (pageshow persisted: \(persisted)); line 2 is not testable here")
+        #expect(cached.contains("radial-gradient"), "A after Back, persisted \(persisted): \(cached)")
+    }
+
+    @Test("(k) an Agent Pane with the dots on loses them on screen when turned off, colour held, no reload")
+    func turningOffHidesTheScreen() async throws {
+        let scratch = Scratch(dotsOn: true)
+        defer { scratch.restore() }
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = try page("a", in: folder)
+
+        try await load(pane, a, in: folder)
+        #expect(try await image(pane).contains("radial-gradient"), "A with the dots on")
+        let colour = try await read(pane, "getComputedStyle(document.body).backgroundColor")
+        let origin = try await read(pane, "String(performance.timeOrigin)")
+
+        scratch.set(false)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(try await image(pane) == "none", "A after the flip")
+        #expect(try await read(pane, "getComputedStyle(document.body).backgroundColor") == colour)
+        #expect(colour == "rgb(30, 30, 30)")
+        #expect(try await read(pane, "String(performance.timeOrigin)") == origin, "A was reloaded")
+    }
+
+    @Test("(m) the real chain: a write to the app's defaults reaches an open Agent Pane through the shared monitor AppDelegate starts")
+    func realChainFromDefaultsWriteToThePanel() async throws {
+        // No scratch suite, no hand-posted notification, and `.shared` is never touched here: the monitor is whatever
+        // `applicationDidFinishLaunching` started with `AgentPaneDotsMonitor.shared.activate()`, on `UserDefaults.standard`.
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: Self.key)
+        defer {
+            if let saved { defaults.set(saved, forKey: Self.key) } else { defaults.removeObject(forKey: Self.key) }
+        }
+        defaults.removeObject(forKey: Self.key)
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        #expect(states(pane) == [], "fixture: the dots start on")
+
+        func wait(for expected: [Bool]) async throws {
+            for _ in 0..<150 where states(pane) != expected { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        defaults.set(false, forKey: Self.key)
+        try await wait(for: [true])
+        #expect(states(pane) == [true], "turning the dots off in the app's defaults did not reach the pane")
+        defaults.set(true, forKey: Self.key)
+        try await wait(for: [false])
+        #expect(states(pane) == [false], "turning the dots back on did not reach the pane")
+    }
+
+    @Test("(n) a popup the REPL adopts from an Agent Pane gets a controller of its own: the opener keeps its one hidden script")
+    func adoptedPopupLeavesTheOpenersScriptAlone() throws {
+        // Drives the real `BrowserReplTabAttachment.adoptPopup`. WebKit hands it a configuration copied from the opener's,
+        // which shares the opener's user content controller; `adoptPopup` gives the popup a controller of its own
+        // (`configuration.userContentController = WKUserContentController()`). Without that line the adopted popup's
+        // plain-pane apply would find the opener's hidden script, remove it and add a shown one.
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        _ = NSApplication.shared
+        let previousAppDelegate = AppDelegate.shared
+        let app = AppDelegate()
+        AppDelegate.shared = app
+        defer { AppDelegate.shared = previousAppDelegate }
+        let manager = TabManager()
+        app.tabManager = manager
+        let workspace = try #require(manager.selectedWorkspace)
+        let paneId = try #require(workspace.bonsplitController.focusedPaneId)
+        let opener = try #require(workspace.newBrowserSurface(
+            inPane: paneId,
+            url: URL(string: "about:blank"),
+            focus: false,
+            creationPolicy: .restoration,
+            websiteDataStore: .nonPersistent()
+        ))
+        defer { opener.close() }
+        opener.ownerTerminalSurfaceId = UUID()
+        opener.ownedKind = .agentPane
+        try #require(states(opener) == [true], "fixture: the Agent Pane carries its hidden script")
+
+        let attachment = BrowserReplTabAttachment(panel: opener)
+        try attachment.addSink(
+            sessionID: "cm-126.24-test",
+            world: WKContentWorld.world(name: "cm-126.24-test"),
+            ledger: nil,
+            sink: { _, _ in }
+        )
+        defer { attachment.removeSink(sessionID: "cm-126.24-test") }
+        let configuration = try #require(opener.webView.configuration.copy() as? WKWebViewConfiguration)
+        try #require(
+            configuration.userContentController === opener.webView.configuration.userContentController,
+            "fixture: WebKit's copy shares the opener's controller"
+        )
+        let adoption = attachment.adoptPopup(
+            request: URLRequest(url: try #require(URL(string: "https://example.invalid/popup"))),
+            configuration: configuration
+        )
+        guard case .opened(let popupView)? = adoption, let popupView else {
+            Issue.record("fixture: the popup was not adopted: \(String(describing: adoption))")
+            return
+        }
+        defer {
+            for case let panel as BrowserPanel in workspace.panels.values where panel.webView === popupView { panel.close() }
+        }
+        #expect(popupView.configuration.userContentController !== opener.webView.configuration.userContentController)
+        #expect(states(opener) == [true], "the adopted popup's apply rewrote the opener's scripts")
+        let popupStates = popupView.configuration.userContentController.userScripts.compactMap {
+            AgentPaneMark.dotsScriptState(source: $0.source)
+        }
+        #expect(popupStates == [])
+    }
+
+    @Test("(l) while the dots are off, a Light/Dark switch leaves exactly one hidden script")
+    func themeSwitchKeepsOneHiddenScript() {
+        let scratch = Scratch(dotsOn: false)
+        defer { scratch.restore() }
+        let pane = makeAgentPane()
+        defer { pane.close() }
+        #expect(states(pane) == [true])
+        pane.setBrowserThemeMode(.dark)
+        #expect(states(pane) == [true], "after dark")
+        pane.setBrowserThemeMode(.light)
+        #expect(states(pane) == [true], "after light")
     }
 }

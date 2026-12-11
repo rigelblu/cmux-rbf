@@ -3907,6 +3907,7 @@ final class BrowserPanel: Panel, ObservableObject {
                 }
                 return
             }
+            self.applyAgentPaneDotsAfterNavigationFinish(on: webView) // cmux-rbf #cm-126.24: a page back from WebKit's cache runs no document-start script.
             if self.navigationDelegate?.activeErrorPageDisplayURL == nil {
                 self.cloudAccess.didFinish(url: webView.url)
             }
@@ -5369,6 +5370,11 @@ final class BrowserPanel: Panel, ObservableObject {
         // toggles a global proxy or switches network locations mid-session.
         NotificationCenter.default.publisher(for: .browserSystemProxySettingsDidChange)
             .sink { [weak self] _ in self?.applyProxyConfigurationIfAvailable() }
+            .store(in: &webViewCancellables)
+
+        // cmux-rbf #cm-126.24: Agent Pane Dots were turned off or on.
+        NotificationCenter.default.publisher(for: AgentPaneDotsMonitor.didChangeNotification)
+            .sink { [weak self] _ in self?.applyAgentPaneDotsIfNeeded() }
             .store(in: &webViewCancellables)
 
         // Apply the configured background for the freshly bound webview (covers
@@ -9807,6 +9813,7 @@ extension BrowserPanel {
             ),
             to: webView
         )
+        applyAgentPaneDotsIfNeeded() // cmux-rbf #cm-126.24: the dots follow the same entrances as the theme.
     }
 
     private func scheduleDeveloperToolsRestoreRetry() {

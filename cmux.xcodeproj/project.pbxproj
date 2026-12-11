@@ -195,6 +195,7 @@
 		827CACFDACBCE2EE94744EDD /* AgentPaneCLIRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1702AE5906E511A0F9E6750 /* AgentPaneCLIRulesTests.swift */; };
 		C12800060000000000000001 /* AgentPaneInputResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12800060000000000000002 /* AgentPaneInputResolver.swift */; };
 		1FBE5E5CA30556CF48CFA041 /* AgentPaneMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66F9E6BE6B9BF3799D170F55 /* AgentPaneMark.swift */; };
+		C10BF5C8ED0565175869E2E0 /* AgentPaneDots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4989A491ECC8DE2275E36B12 /* AgentPaneDots.swift */; };
 		C00736046F90AB38EC7C5C4C /* AgentPaneMarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD2060C095F68F7E56089EA1 /* AgentPaneMarkTests.swift */; };
 		8073F15000000000000000A2 /* AgentPaneNameSetting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8073F15000000000000000A1 /* AgentPaneNameSetting.swift */; }; // cmux-rbf #cm-126.15
 		0C7090AA90A3E8278A919ED8 /* AgentPaneWorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B67139956AE08A19556E1A2 /* AgentPaneWorkspaceTests.swift */; };
@@ -5485,6 +5486,7 @@
 		B1702AE5906E511A0F9E6750 /* AgentPaneCLIRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPaneCLIRulesTests.swift; sourceTree = "<group>"; };
 		C12800060000000000000002 /* AgentPaneInputResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentPaneInputResolver.swift"; sourceTree = "<group>"; };
 		66F9E6BE6B9BF3799D170F55 /* AgentPaneMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/AgentPaneMark.swift; sourceTree = "<group>"; };
+		4989A491ECC8DE2275E36B12 /* AgentPaneDots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/AgentPaneDots.swift; sourceTree = "<group>"; };
 		AD2060C095F68F7E56089EA1 /* AgentPaneMarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPaneMarkTests.swift; sourceTree = "<group>"; };
 		8073F15000000000000000A1 /* AgentPaneNameSetting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/AgentPaneNameSetting.swift; sourceTree = "<group>"; }; // cmux-rbf #cm-126.15
 		2B67139956AE08A19556E1A2 /* AgentPaneWorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPaneWorkspaceTests.swift; sourceTree = "<group>"; };
@@ -12691,6 +12693,7 @@
 				F24906C56932747523994275 /* BrowserPaneOwner.swift */,
 				05E5A712E8CCB67B581BCE4C /* BrowserOwnedKind.swift */,
 				66F9E6BE6B9BF3799D170F55 /* AgentPaneMark.swift */,
+				4989A491ECC8DE2275E36B12 /* AgentPaneDots.swift */,
 				807316000000000000000001 /* FigmaFileList.swift */,
 				807316000000000000000101 /* FigmaNewFileLink.swift */,
 				807316000000000000000201 /* FigmaButtonMenuModel.swift */,
@@ -16513,6 +16516,7 @@
 				807317000000000000000402 /* AgentPaneChoice.swift in Sources */,
 				C12800060000000000000001 /* AgentPaneInputResolver.swift in Sources */,
 				1FBE5E5CA30556CF48CFA041 /* AgentPaneMark.swift in Sources */,
+				C10BF5C8ED0565175869E2E0 /* AgentPaneDots.swift in Sources */,
 				8073F15000000000000000A2 /* AgentPaneNameSetting.swift in Sources */,
 				B79500130000000000000001 /* AgentPortPublicationHistory.swift in Sources */,
 				B79500120000000000000001 /* AgentPortRootIdentity.swift in Sources */,

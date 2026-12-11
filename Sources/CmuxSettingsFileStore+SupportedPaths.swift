@@ -207,6 +207,7 @@ extension CmuxSettingsFileStore {
         "browser.customSearchEngineName",
         "browser.customSearchEngineURLTemplate",
         "browser.showSearchSuggestions",
+        "browser.agentPaneDots", // cmux-rbf #cm-126.24
         "browser.theme",
         "browser.discardHiddenWebViews",
         "browser.hiddenWebViewDiscardMode",
