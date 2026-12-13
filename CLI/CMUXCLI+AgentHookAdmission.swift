@@ -777,6 +777,10 @@ extension CMUXCLI {
                 fallback[key] = value
             }
         }
+        // (cm-128.25)
+        if let invocationNum = Self.nonNegativeJSONInteger(rawObject["invocationNum"]) {
+            fallback["invocationNum"] = invocationNum
+        }
         if let forkParentSessionID = rawObject[
             Self.relayClaudeForkParentSessionIDPayloadKey
         ] as? String {

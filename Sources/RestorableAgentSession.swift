@@ -3009,6 +3009,7 @@ struct RestorableAgentSessionIndex: Sendable {
         codexDurableVerification: CodexSessionResumeVerification?,
         codexHasIndexedStore: Bool
     ) -> Bool {
+        guard record.isSubagent != true else { return false } // (cm-128.25)
         if kind == .codex {
             guard record.launchCommand?.isRejectedCapture != true else { return false }
             guard record.isRestorable != false else { return false }

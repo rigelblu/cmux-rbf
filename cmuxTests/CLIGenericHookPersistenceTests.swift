@@ -765,6 +765,1303 @@ extension CLINotifyProcessIntegrationRegressionTests {
         )
     }
 
+    // MARK: - cm-128.25 Antigravity multi-invocation turns, subagent isolation, PID refresh, compaction
+
+    func testAntigravityMultiInvocationTurnNotifiesAndDeduplicatesRepeatedPreInvocation() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("antigravity-multi-invocation")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-multi-\(UUID().uuidString)", isDirectory: true)
+        let workspaceId = "11111111-1111-1111-1111-111111111111"
+        let surfaceId = "22222222-2222-2222-2222-222222222222"
+        let sessionId = "antigravity-parent-multi-1"
+        let parentPID = Int(ProcessInfo.processInfo.processIdentifier)
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let transcriptURL = root.appendingPathComponent("parent-transcript.jsonl")
+        try #"{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"list files"}"#
+            .appending("\n")
+            .write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_ANTIGRAVITY_PID": "\(parentPID)",
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+        ]
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "feed.push", "surface.resume.set", "workspace.set_auto_title":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        func runHook(_ subcommand: String, input: String) -> ProcessRunResult {
+            runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "antigravity", subcommand],
+                environment: environment,
+                standardInput: input,
+                timeout: 15
+            )
+        }
+
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json")
+        func storedSession(_ id: String) throws -> [String: Any] {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+            let sessions = try XCTUnwrap(json["sessions"] as? [String: Any])
+            return try XCTUnwrap(sessions[id] as? [String: Any])
+        }
+
+        let inv0Start = state.commands.count
+        let inv0 = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(sessionId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(transcriptURL.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+        )
+        XCTAssertFalse(inv0.timedOut, inv0.stderr)
+        XCTAssertEqual(inv0.status, 0, inv0.stderr)
+        XCTAssertEqual(inv0.stdout, "{}\n")
+        let inv0Commands = Array(state.commands.dropFirst(inv0Start))
+        XCTAssertEqual(
+            inv0Commands.filter { $0.contains("\"method\":\"feed.push\"") }.count, 1,
+            "Invocation #0 must emit one feed.push, saw \(inv0Commands)"
+        )
+        XCTAssertTrue(
+            AgentJournalAppendCapture.contains(inv0Commands, kind: "agent.turn.started", sessionId: sessionId),
+            "Invocation #0 must journal agent.turn.started, saw \(inv0Commands)"
+        )
+        XCTAssertEqual(try storedSession(sessionId)["activePromptDepth"] as? Int, 1)
+
+        for invNum in [1, 2] {
+            let cmdStart = state.commands.count
+            let res = runHook(
+                "prompt-submit",
+                input: #"{"conversationId":"\#(sessionId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(transcriptURL.path)","hook_event_name":"PreInvocation","invocationNum":\#(invNum)}"#
+            )
+            XCTAssertFalse(res.timedOut, res.stderr)
+            XCTAssertEqual(res.status, 0, res.stderr)
+            XCTAssertEqual(res.stdout, "{}\n")
+            let cmds = Array(state.commands.dropFirst(cmdStart))
+            XCTAssertEqual(
+                cmds.filter { $0.contains("\"method\":\"feed.push\"") }.count, 0,
+                "Repeated parent PreInvocation #\(invNum) must not send feed.push, saw \(cmds)"
+            )
+            let journalEvents = AgentJournalAppendCapture.captures(in: cmds)
+            XCTAssertFalse(
+                journalEvents.contains { $0.kind == "agent.turn.started" },
+                "Repeated parent PreInvocation #\(invNum) must not journal agent.turn.started, saw \(journalEvents.map(\.draft))"
+            )
+            XCTAssertTrue(
+                journalEvents.contains { $0.kind == "agent.state.changed" && ($0.draft["declared_phase"] as? String) == "running" && !$0.isSubagent },
+                "Repeated parent PreInvocation #\(invNum) must journal stateChanged(.running) for Esc/Clear recovery, saw \(journalEvents.map(\.draft))"
+            )
+            XCTAssertTrue(
+                cmds.contains { $0.contains("\"method\":\"surface.resume.set\"") },
+                "Repeated parent PreInvocation #\(invNum) should keep publishing surface.resume.set, saw \(cmds)"
+            )
+            XCTAssertTrue(
+                cmds.contains { $0.contains("set_status antigravity Running") },
+                "Repeated parent PreInvocation #\(invNum) should keep Running status, saw \(cmds)"
+            )
+            XCTAssertEqual(try storedSession(sessionId)["activePromptDepth"] as? Int, 1)
+        }
+
+        let stopStart = state.commands.count
+        let stop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(sessionId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(transcriptURL.path)","hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"Found 12 Swift files"}"#
+        )
+        XCTAssertFalse(stop.timedOut, stop.stderr)
+        XCTAssertEqual(stop.status, 0, stop.stderr)
+        XCTAssertEqual(stop.stdout, "{}\n")
+        let stopCommands = Array(state.commands.dropFirst(stopStart))
+        XCTAssertTrue(
+            stopCommands.contains {
+                $0.contains("notify_target_async \(workspaceId) \(surfaceId) Antigravity · Finished|\(root.lastPathComponent)|Found 12 Swift files")
+            },
+            "Multi-invocation Stop must fire Antigravity · Finished, saw \(stopCommands)"
+        )
+        XCTAssertTrue(
+            stopCommands.contains { $0.contains("set_status antigravity Idle") },
+            "Multi-invocation Stop must set Idle status, saw \(stopCommands)"
+        )
+        let stopJournal = AgentJournalAppendCapture.captures(in: stopCommands)
+        XCTAssertTrue(
+            stopJournal.contains { $0.kind == "agent.turn.completed" && !$0.isSubagent && !$0.pendingWork },
+            "Multi-invocation Stop must journal non-subagent turn.completed, saw \(stopJournal.map(\.draft))"
+        )
+        let settledRecord = try storedSession(sessionId)
+        XCTAssertNil(settledRecord["activePromptDepth"])
+        XCTAssertEqual(settledRecord["turnSettled"] as? Bool, true)
+        XCTAssertEqual(settledRecord["agentLifecycle"] as? String, "idle")
+
+        let droppedZeroStart = state.commands.count
+        let droppedZero = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(sessionId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(transcriptURL.path)","hook_event_name":"PreInvocation","invocationNum":1}"#
+        )
+        XCTAssertFalse(droppedZero.timedOut, droppedZero.stderr)
+        XCTAssertEqual(droppedZero.status, 0, droppedZero.stderr)
+        let droppedZeroCommands = Array(state.commands.dropFirst(droppedZeroStart))
+        XCTAssertEqual(
+            droppedZeroCommands.filter { $0.contains("\"method\":\"feed.push\"") }.count, 1,
+            "When #0 was dropped and parent turn is idle, invocationNum 1 must emit feed.push, saw \(droppedZeroCommands)"
+        )
+        XCTAssertTrue(
+            AgentJournalAppendCapture.contains(droppedZeroCommands, kind: "agent.turn.started", sessionId: sessionId),
+            "When #0 was dropped and parent turn is idle, invocationNum 1 must journal agent.turn.started, saw \(droppedZeroCommands)"
+        )
+    }
+
+    func testAntigravityLegacyInflatedDepthSelfHealsAndPreservesNonTopTurnIdGuard() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("antigravity-legacy-heal")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-heal-\(UUID().uuidString)", isDirectory: true)
+        let workspaceId = "11111111-1111-1111-1111-111111111111"
+        let surfaceId = "22222222-2222-2222-2222-222222222222"
+        let legacySessionId = "antigravity-legacy-depth-67"
+        let turnGuardSessionId = "antigravity-turn-guard"
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let now = Date().timeIntervalSince1970
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json")
+        let seedStore: [String: Any] = [
+            "version": 1,
+            "sessions": [
+                legacySessionId: [
+                    "sessionId": legacySessionId,
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "agentLifecycle": "running",
+                    "runtimeStatus": "running",
+                    "activePromptDepth": 67,
+                    "turnSettled": false,
+                    "isRestorable": true,
+                    "startedAt": now - 120,
+                    "updatedAt": now - 60,
+                ],
+                turnGuardSessionId: [
+                    "sessionId": turnGuardSessionId,
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "agentLifecycle": "running",
+                    "runtimeStatus": "running",
+                    "activePromptDepth": 2,
+                    "activePromptTurnId": "turn-2",
+                    "activePromptTurnIds": ["turn-1", "turn-2"],
+                    "turnSettled": false,
+                    "isRestorable": true,
+                    "startedAt": now - 30,
+                    "updatedAt": now,
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: seedStore, options: .sortedKeys).write(to: storeURL)
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+        ]
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "agent.resolve_delivery_target":
+                return self.v2Response(id: id, ok: true, result: [
+                    "source": "surface",
+                    "workspace_id": workspaceId,
+                    "surface_id": surfaceId,
+                ])
+            case "feed.push", "surface.resume.set", "workspace.set_auto_title":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        func runHook(_ subcommand: String, input: String) -> ProcessRunResult {
+            runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "antigravity", subcommand],
+                environment: environment,
+                standardInput: input,
+                timeout: 15
+            )
+        }
+
+        func storedSession(_ id: String) throws -> [String: Any] {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+            let sessions = try XCTUnwrap(json["sessions"] as? [String: Any])
+            return try XCTUnwrap(sessions[id] as? [String: Any])
+        }
+
+        let staleTurnStopStart = state.commands.count
+        let staleTurnStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(turnGuardSessionId)","turn_id":"turn-1","workspacePaths":["\#(root.path)"],"hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"older turn done"}"#
+        )
+        XCTAssertEqual(staleTurnStop.status, 0, staleTurnStop.stderr)
+        let staleTurnStopCommands = Array(state.commands.dropFirst(staleTurnStopStart))
+        XCTAssertFalse(
+            staleTurnStopCommands.contains { $0.hasPrefix("notify_target_async ") },
+            "Non-top turn_id Stop must not settle newer turn-2, saw \(staleTurnStopCommands)"
+        )
+        let guardedRecord = try storedSession(turnGuardSessionId)
+        XCTAssertEqual(guardedRecord["activePromptDepth"] as? Int, 1)
+        XCTAssertEqual(guardedRecord["activePromptTurnId"] as? String, "turn-2")
+
+        let topTurnStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(turnGuardSessionId)","turn_id":"turn-2","workspacePaths":["\#(root.path)"],"hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"turn 2 done"}"#
+        )
+        XCTAssertEqual(topTurnStop.status, 0, topTurnStop.stderr)
+
+        let healPrompt = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(legacySessionId)","workspacePaths":["\#(root.path)"],"hook_event_name":"PreInvocation","invocationNum":5}"#
+        )
+        XCTAssertEqual(healPrompt.status, 0, healPrompt.stderr)
+        XCTAssertEqual(try storedSession(legacySessionId)["activePromptDepth"] as? Int, 1)
+
+        // Re-inflate legacySessionId to 67 directly in JSON to prove Stop heals it even without a preceding PreInvocation.
+        var rawStore = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        var rawSessions = try XCTUnwrap(rawStore["sessions"] as? [String: Any])
+        var legacyDict = try XCTUnwrap(rawSessions[legacySessionId] as? [String: Any])
+        legacyDict["activePromptDepth"] = 67
+        rawSessions[legacySessionId] = legacyDict
+        rawStore["sessions"] = rawSessions
+        try JSONSerialization.data(withJSONObject: rawStore, options: .sortedKeys).write(to: storeURL)
+
+        let directStopStart = state.commands.count
+        let directStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(legacySessionId)","workspacePaths":["\#(root.path)"],"hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"Healed directly on Stop"}"#
+        )
+        XCTAssertEqual(directStop.status, 0, directStop.stderr)
+        let directStopCommands = Array(state.commands.dropFirst(directStopStart))
+        XCTAssertTrue(
+            directStopCommands.contains {
+                $0.contains("notify_target_async \(workspaceId) \(surfaceId) Antigravity · Finished|\(root.lastPathComponent)|Healed directly on Stop")
+            },
+            "Legacy inflated depth 67 must self-heal and notify on Stop, saw \(directStopCommands)"
+        )
+        XCTAssertNil(try storedSession(legacySessionId)["activePromptDepth"])
+    }
+
+    func testAntigravityInProcessSubagentIsolatedAcrossAllLanesWithZeroFeedPush() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("antigravity-subagent-lanes")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-subagent-\(UUID().uuidString)", isDirectory: true)
+        let workspaceId = "11111111-1111-1111-1111-111111111111"
+        let surfaceId = "22222222-2222-2222-2222-222222222222"
+        let parentId = "antigravity-parent-session"
+        let subagentId = "antigravity-subagent-session"
+        let unmappedSubagentId = "antigravity-subagent-unmapped-end"
+        let bgSubagentId = "antigravity-subagent-during-bg"
+        let parentPID = Int(ProcessInfo.processInfo.processIdentifier)
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let parentTx = root.appendingPathComponent("parent.jsonl")
+        try #"{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"delegate work"}"#
+            .appending("\n")
+            .write(to: parentTx, atomically: true, encoding: .utf8)
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_ANTIGRAVITY_PID": "\(parentPID)",
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+        ]
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "feed.push", "surface.resume.set", "workspace.set_auto_title":
+                return self.v2Response(id: id, ok: true, result: [:])
+            case "agent_events.rows":
+                return self.v2Response(id: id, ok: true, result: [
+                    "rows": [[
+                        "agent": "antigravity",
+                        "notification": "cm128_25_custom_ask",
+                        "means": "question",
+                    ]]
+                ])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        func runHook(_ subcommand: String, input: String) -> ProcessRunResult {
+            runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "antigravity", subcommand],
+                environment: environment,
+                standardInput: input,
+                timeout: 15
+            )
+        }
+
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json")
+        func storedSession(_ id: String) throws -> [String: Any] {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+            let sessions = try XCTUnwrap(json["sessions"] as? [String: Any])
+            return try XCTUnwrap(sessions[id] as? [String: Any])
+        }
+
+        let parentPrompt = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(parentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(parentTx.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+        )
+        XCTAssertEqual(parentPrompt.status, 0, parentPrompt.stderr)
+
+        let subagentPayloads: [(String, String)] = [
+            ("session-start", #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"hook_event_name":"SessionStart"}"#),
+            ("prompt-submit", #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"hook_event_name":"PreInvocation","invocationNum":0}"#),
+            ("approval-response", #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"hook_event_name":"ApprovalResponse"}"#),
+            ("notification", #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"hook_event_name":"Notification","notification_type":"cm128_25_custom_ask","message":"Subagent custom ask"}"#),
+            ("stop", #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"Subagent done"}"#),
+            ("session-end", #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"hook_event_name":"SessionEnd"}"#),
+        ]
+
+        for (subcommand, payload) in subagentPayloads {
+            let cmdStart = state.commands.count
+            let res = runHook(subcommand, input: payload)
+            XCTAssertFalse(res.timedOut, "\(subcommand): \(res.stderr)")
+            XCTAssertEqual(res.status, 0, "\(subcommand): \(res.stderr)")
+            XCTAssertEqual(res.stdout, "{}\n", "\(subcommand) must printHookReply()")
+            let cmds = Array(state.commands.dropFirst(cmdStart))
+            XCTAssertFalse(
+                cmds.contains { $0.contains("\"method\":\"feed.push\"") },
+                "Subagent \(subcommand) must emit ZERO feed.push (no defer leak), saw \(cmds)"
+            )
+            XCTAssertFalse(
+                cmds.contains { $0.contains("\"method\":\"surface.resume.set\"") },
+                "Subagent \(subcommand) must not publish surface.resume.set, saw \(cmds)"
+            )
+            XCTAssertFalse(
+                cmds.contains { $0.hasPrefix("notify_target_async ") },
+                "Subagent \(subcommand) must not notify, saw \(cmds)"
+            )
+            XCTAssertFalse(
+                cmds.contains { $0.contains("set_status antigravity ") },
+                "Subagent \(subcommand) must not mutate antigravity status, saw \(cmds)"
+            )
+            XCTAssertFalse(
+                cmds.contains { $0.contains("\"method\":\"agent_events.rows\"") },
+                "Subagent \(subcommand) must suppress before cm-124.5 agent_events.rows lookup, saw \(cmds)"
+            )
+            let journal = AgentJournalAppendCapture.captures(in: cmds)
+            XCTAssertFalse(
+                journal.isEmpty,
+                "Subagent \(subcommand) must emit a journal row, saw \(cmds)"
+            )
+            XCTAssertTrue(
+                journal.allSatisfy { $0.isSubagent },
+                "Every journal row on subagent \(subcommand) must carry is_subagent=true, saw \(journal.map(\.draft))"
+            )
+        }
+
+        let subRecord = try storedSession(subagentId)
+        XCTAssertEqual(subRecord["isSubagent"] as? Bool, true)
+        XCTAssertEqual(subRecord["isRestorable"] as? Bool, false)
+        XCTAssertNil(subRecord["runtimeStatus"])
+        XCTAssertNil(subRecord["activePromptDepth"])
+
+        let unmappedStart = state.commands.count
+        let unmappedEnd = runHook(
+            "session-end",
+            input: #"{"conversationId":"\#(unmappedSubagentId)","workspacePaths":["\#(root.path)"],"hook_event_name":"SessionEnd"}"#
+        )
+        XCTAssertEqual(unmappedEnd.status, 0, unmappedEnd.stderr)
+        let unmappedCmds = Array(state.commands.dropFirst(unmappedStart))
+        XCTAssertFalse(
+            unmappedCmds.contains { $0.contains("\"method\":\"feed.push\"") },
+            "Unmapped subagent session-end must emit ZERO feed.push (no defer leak), saw \(unmappedCmds)"
+        )
+
+        let bgStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(parentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(parentTx.path)","hook_event_name":"Stop","fullyIdle":false,"last_assistant_message":"Waiting on background work"}"#
+        )
+        XCTAssertEqual(bgStop.status, 0, bgStop.stderr)
+        let parentBgRecord = try storedSession(parentId)
+        XCTAssertEqual(parentBgRecord["activePromptDepth"] as? Int, 1)
+        XCTAssertEqual(parentBgRecord["turnSettled"] as? Bool, false)
+        XCTAssertEqual(parentBgRecord["agentLifecycle"] as? String, "running")
+
+        let bgSubStart = state.commands.count
+        let bgSub = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(bgSubagentId)","workspacePaths":["\#(root.path)"],"hook_event_name":"PreInvocation","invocationNum":0}"#
+        )
+        XCTAssertEqual(bgSub.status, 0, bgSub.stderr)
+        let bgSubCmds = Array(state.commands.dropFirst(bgSubStart))
+        XCTAssertFalse(bgSubCmds.contains { $0.contains("\"method\":\"feed.push\"") })
+        XCTAssertFalse(bgSubCmds.contains { $0.contains("\"method\":\"surface.resume.set\"") })
+        XCTAssertEqual(try storedSession(bgSubagentId)["isSubagent"] as? Bool, true)
+
+        let parentNotifStart = state.commands.count
+        let parentNotif = runHook(
+            "notification",
+            input: #"{"conversationId":"\#(parentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(parentTx.path)","hook_event_name":"Notification","notification_type":"cm128_25_custom_ask","message":"Parent custom ask"}"#
+        )
+        XCTAssertEqual(parentNotif.status, 0, parentNotif.stderr)
+        let parentNotifCmds = Array(state.commands.dropFirst(parentNotifStart))
+        XCTAssertTrue(
+            parentNotifCmds.contains { $0.contains("\"method\":\"agent_events.rows\"") },
+            "Parent Antigravity typed notification must still reach cm-124.5 lookup, saw \(parentNotifCmds)"
+        )
+        XCTAssertTrue(
+            AgentJournalAppendCapture.contains(parentNotifCmds, kind: "agent.question.requested", sessionId: parentId),
+            "Parent Antigravity typed notification must journal questionRequested via cm-124.5, saw \(parentNotifCmds)"
+        )
+
+        let repeatWhileWaitingStart = state.commands.count
+        let repeatWhileWaiting = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(parentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(parentTx.path)","hook_event_name":"PreInvocation","invocationNum":1}"#
+        )
+        XCTAssertEqual(repeatWhileWaiting.status, 0, repeatWhileWaiting.stderr)
+        let repeatWhileWaitingCmds = Array(state.commands.dropFirst(repeatWhileWaitingStart))
+        XCTAssertEqual(
+            repeatWhileWaitingCmds.filter { $0.contains("\"method\":\"feed.push\"") }.count, 0,
+            "Repeated parent PreInvocation while waiting (.needsInput) must emit 0 feed.push, saw \(repeatWhileWaitingCmds)"
+        )
+        let repeatWhileWaitingJournal = AgentJournalAppendCapture.captures(in: repeatWhileWaitingCmds)
+        XCTAssertFalse(
+            repeatWhileWaitingJournal.contains { $0.kind == "agent.turn.started" },
+            "Repeated parent PreInvocation while waiting (.needsInput) must not emit agent.turn.started (would wipe open wait), saw \(repeatWhileWaitingJournal.map(\.draft))"
+        )
+        XCTAssertTrue(
+            repeatWhileWaitingJournal.contains {
+                $0.kind == "agent.state.changed" && ($0.draft["declared_phase"] as? String) == "running" && !$0.isSubagent
+            },
+            "Repeated parent PreInvocation while waiting (.needsInput) must emit stateChanged(.running), saw \(repeatWhileWaitingJournal.map(\.draft))"
+        )
+    }
+
+    func testAntigravitySubagentTranscriptDetectionAndNewConversationAfterIdle() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("antigravity-subagent-tx")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-tx-\(UUID().uuidString)", isDirectory: true)
+        let workspaceId = "11111111-1111-1111-1111-111111111111"
+        let surfaceId = "22222222-2222-2222-2222-222222222222"
+        let parentId = "antigravity-parent-idle"
+        let postIdleSubId = "antigravity-subagent-post-idle"
+        let bigLineSubId = "antigravity-subagent-big-step0"
+        let newTopLevelId = "antigravity-new-top-level"
+        let parentPID = Int(ProcessInfo.processInfo.processIdentifier)
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let parentTx = root.appendingPathComponent("parent.jsonl")
+        let subTx = root.appendingPathComponent("subagent.jsonl")
+        let bigSubTx = root.appendingPathComponent("big-subagent.jsonl")
+        let newTx = root.appendingPathComponent("new-conv.jsonl")
+
+        try #"{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"hello"}"#.appending("\n")
+            .write(to: parentTx, atomically: true, encoding: .utf8)
+        try #"{"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"you are a subagent"}"#.appending("\n")
+            .write(to: subTx, atomically: true, encoding: .utf8)
+        let bigContent = String(repeating: "x", count: 70_000)
+        try #"{"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"\#(bigContent)"}"#.appending("\n")
+            .write(to: bigSubTx, atomically: true, encoding: .utf8)
+        try #"{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"fresh /new conversation"}"#.appending("\n")
+            .write(to: newTx, atomically: true, encoding: .utf8)
+
+        let now = Date().timeIntervalSince1970
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json")
+        let seedStore: [String: Any] = [
+            "version": 1,
+            "sessions": [
+                parentId: [
+                    "sessionId": parentId,
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "transcriptPath": parentTx.path,
+                    "pid": parentPID,
+                    "agentLifecycle": "idle",
+                    "runtimeStatus": "idle",
+                    "turnSettled": true,
+                    "isRestorable": true,
+                    "startedAt": now - 10,
+                    "updatedAt": now - 5,
+                ],
+                postIdleSubId: [
+                    "sessionId": postIdleSubId,
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "transcriptPath": subTx.path,
+                    "pid": parentPID,
+                    "isRestorable": true,
+                    "runtimeStatus": "running",
+                    "activePromptDepth": 67,
+                    "startedAt": now - 8,
+                    "updatedAt": now - 2,
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: seedStore, options: .sortedKeys).write(to: storeURL)
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_ANTIGRAVITY_PID": "\(parentPID)",
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+        ]
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "feed.push", "surface.resume.set", "workspace.set_auto_title":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        func runHook(_ subcommand: String, input: String) -> ProcessRunResult {
+            runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "antigravity", subcommand],
+                environment: environment,
+                standardInput: input,
+                timeout: 15
+            )
+        }
+
+        func storedSession(_ id: String) throws -> [String: Any] {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+            let sessions = try XCTUnwrap(json["sessions"] as? [String: Any])
+            return try XCTUnwrap(sessions[id] as? [String: Any])
+        }
+
+        let subStart = state.commands.count
+        let subRes = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(postIdleSubId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(subTx.path)","hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"late subagent stop"}"#
+        )
+        XCTAssertEqual(subRes.status, 0, subRes.stderr)
+        let subCmds = Array(state.commands.dropFirst(subStart))
+        XCTAssertFalse(subCmds.contains { $0.contains("\"method\":\"feed.push\"") })
+        XCTAssertFalse(subCmds.contains { $0.hasPrefix("notify_target_async ") })
+        let subRecord = try storedSession(postIdleSubId)
+        XCTAssertEqual(subRecord["isSubagent"] as? Bool, true)
+        XCTAssertEqual(subRecord["isRestorable"] as? Bool, false)
+        XCTAssertNil(subRecord["runtimeStatus"])
+        XCTAssertNil(subRecord["activePromptDepth"])
+
+        let bigStart = state.commands.count
+        let bigRes = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(bigLineSubId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(bigSubTx.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+        )
+        XCTAssertEqual(bigRes.status, 0, bigRes.stderr)
+        let bigCmds = Array(state.commands.dropFirst(bigStart))
+        XCTAssertFalse(bigCmds.contains { $0.contains("\"method\":\"feed.push\"") })
+        XCTAssertFalse(bigCmds.contains { $0.contains("\"method\":\"surface.resume.set\"") })
+        XCTAssertEqual(try storedSession(bigLineSubId)["isSubagent"] as? Bool, true)
+
+        let newStart = state.commands.count
+        let newPrompt = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(newTopLevelId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(newTx.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+        )
+        XCTAssertEqual(newPrompt.status, 0, newPrompt.stderr)
+        let newCmds = Array(state.commands.dropFirst(newStart))
+        XCTAssertTrue(newCmds.contains { $0.contains("\"method\":\"surface.resume.set\"") && $0.contains(newTopLevelId) })
+        XCTAssertEqual(newCmds.filter { $0.contains("\"method\":\"feed.push\"") }.count, 1)
+        XCTAssertTrue(newCmds.contains { $0.contains("set_status antigravity Running") })
+        XCTAssertNil(try storedSession(newTopLevelId)["isSubagent"])
+
+        let newStopStart = state.commands.count
+        let newStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(newTopLevelId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(newTx.path)","hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"New conv finished"}"#
+        )
+        XCTAssertEqual(newStop.status, 0, newStop.stderr)
+        let newStopCmds = Array(state.commands.dropFirst(newStopStart))
+        XCTAssertTrue(newStopCmds.contains { $0.contains("notify_target_async \(workspaceId) \(surfaceId) Antigravity · Finished|\(root.lastPathComponent)|New conv finished") })
+
+        let errPrompt = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(newTopLevelId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(newTx.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+        )
+        XCTAssertEqual(errPrompt.status, 0, errPrompt.stderr)
+        let errStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(newTopLevelId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(newTx.path)","hook_event_name":"Stop","fullyIdle":false,"terminationReason":"error","error":"Quota exceeded"}"#
+        )
+        XCTAssertEqual(errStop.status, 0, errStop.stderr)
+        let erroredRecord = try storedSession(newTopLevelId)
+        XCTAssertNil(erroredRecord["activePromptDepth"])
+        XCTAssertEqual(erroredRecord["turnSettled"] as? Bool, true)
+
+        let postErrorId = "antigravity-new-after-error"
+        let postErrorStart = state.commands.count
+        let postErrorPrompt = runHook(
+            "prompt-submit",
+            input: #"{"conversationId":"\#(postErrorId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(newTx.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+        )
+        XCTAssertEqual(postErrorPrompt.status, 0, postErrorPrompt.stderr)
+        let postErrorCmds = Array(state.commands.dropFirst(postErrorStart))
+        XCTAssertTrue(postErrorCmds.contains { $0.contains("\"method\":\"surface.resume.set\"") && $0.contains(postErrorId) })
+        XCTAssertTrue(postErrorCmds.contains { $0.contains("set_status antigravity Running") })
+        XCTAssertNil(try storedSession(postErrorId)["isSubagent"])
+    }
+
+    func testAntigravitySubagentFinalFullyIdleStopSettlesPendingParentStop() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("antigravity-subagent-settle")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-settle-\(UUID().uuidString)", isDirectory: true)
+        let workspaceId = "11111111-1111-1111-1111-111111111111"
+        let surfaceId = "22222222-2222-2222-2222-222222222222"
+        let parentId = "antigravity-parent-pending-stop"
+        let subagentId = "antigravity-subagent-final-idle"
+        let secondSubagentId = "antigravity-subagent-late-dup"
+        let parentPID = Int(ProcessInfo.processInfo.processIdentifier)
+        let parentTx = root.appendingPathComponent("parent-transcript.jsonl")
+        let subTx = root.appendingPathComponent("sub-transcript.jsonl")
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json")
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"content\":\"hello\"}\n"
+            .write(to: parentTx, atomically: true, encoding: .utf8)
+        try "{\"step_index\":0,\"source\":\"SYSTEM\",\"type\":\"SYSTEM_MESSAGE\",\"content\":\"subagent prompt\"}\n"
+            .write(to: subTx, atomically: true, encoding: .utf8)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_ANTIGRAVITY_PID": "\(parentPID)",
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+        ]
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "feed.push", "surface.resume.set", "workspace.set_auto_title", "agent.journal.append":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        func runHook(_ subcommand: String, input: String) -> ProcessRunResult {
+            runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "antigravity", subcommand],
+                environment: environment,
+                standardInput: input,
+                timeout: 15
+            )
+        }
+
+        func storedSession(_ id: String) throws -> [String: Any] {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+            let sessions = try XCTUnwrap(json["sessions"] as? [String: Any])
+            return try XCTUnwrap(sessions[id] as? [String: Any])
+        }
+
+        XCTAssertEqual(
+            runHook(
+                "session-start",
+                input: #"{"conversationId":"\#(parentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(parentTx.path)","hook_event_name":"SessionStart"}"#
+            ).status,
+            0
+        )
+        XCTAssertEqual(
+            runHook(
+                "prompt-submit",
+                input: #"{"conversationId":"\#(parentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(parentTx.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+            ).status,
+            0
+        )
+        XCTAssertEqual(
+            runHook(
+                "session-start",
+                input: #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(subTx.path)","hook_event_name":"SessionStart"}"#
+            ).status,
+            0
+        )
+        XCTAssertEqual(
+            runHook(
+                "prompt-submit",
+                input: #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(subTx.path)","hook_event_name":"PreInvocation","invocationNum":0}"#
+            ).status,
+            0
+        )
+
+        let parentStopStart = state.commands.count
+        let parentStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(parentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(parentTx.path)","hook_event_name":"turn-completion","fullyIdle":false,"last_assistant_message":"There are 2929 Swift files under Sources/."}"#
+        )
+        XCTAssertEqual(parentStop.status, 0, parentStop.stderr)
+        let parentStopCmds = Array(state.commands.dropFirst(parentStopStart))
+        XCTAssertFalse(parentStopCmds.contains { $0.hasPrefix("notify_target_async ") })
+        let pendingParent = try storedSession(parentId)
+        XCTAssertEqual(pendingParent["agentLifecycle"] as? String, "running")
+        XCTAssertEqual(pendingParent["hadPendingBackgroundWorkAtStop"] as? Bool, true)
+        XCTAssertEqual(pendingParent["turnSettled"] as? Bool, false)
+
+        let midSubStart = state.commands.count
+        let midSubStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(subTx.path)","hook_event_name":"Stop","fullyIdle":false,"last_assistant_message":"Still another helper running"}"#
+        )
+        XCTAssertEqual(midSubStop.status, 0, midSubStop.stderr)
+        let midSubCmds = Array(state.commands.dropFirst(midSubStart))
+        XCTAssertFalse(midSubCmds.contains { $0.hasPrefix("notify_target_async ") })
+        XCTAssertEqual(try storedSession(parentId)["agentLifecycle"] as? String, "running")
+        XCTAssertEqual(try storedSession(parentId)["hadPendingBackgroundWorkAtStop"] as? Bool, true)
+
+        let finalSubStart = state.commands.count
+        let finalSubStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(subagentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(subTx.path)","hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"Sent the count to parent."}"#
+        )
+        XCTAssertEqual(finalSubStop.status, 0, finalSubStop.stderr)
+        let finalSubCmds = Array(state.commands.dropFirst(finalSubStart))
+
+        XCTAssertEqual(
+            finalSubCmds.filter {
+                $0.contains("notify_target_async \(workspaceId) \(surfaceId) Antigravity · Finished|\(root.lastPathComponent)|There are 2929 Swift files under Sources/.")
+            }.count,
+            1,
+            "Final fullyIdle subagent Stop must deliver exactly one Antigravity · Finished notification with the parent's body; saw: \(finalSubCmds)"
+        )
+        XCTAssertFalse(finalSubCmds.contains { $0.contains("Sent the count to parent.") })
+        XCTAssertTrue(
+            finalSubCmds.contains { $0.contains("set_status antigravity Idle") },
+            "Final fullyIdle subagent Stop must transition status to Idle; saw: \(finalSubCmds)"
+        )
+        XCTAssertTrue(
+            finalSubCmds.contains {
+                $0.hasPrefix("agent_journal_append ")
+                    && $0.contains("\"session_id\":\"\(parentId)\"")
+                    && $0.contains("\"kind\":\"agent.turn.completed\"")
+                    && $0.contains("\"is_subagent\":false")
+                    && $0.contains("\"pending_work\":false")
+            },
+            "Final fullyIdle subagent Stop must journal parent turn.completed with pending_work=false; saw: \(finalSubCmds)"
+        )
+        XCTAssertTrue(
+            finalSubCmds.contains {
+                $0.hasPrefix("agent_journal_append ")
+                    && $0.contains("\"session_id\":\"\(subagentId)\"")
+                    && $0.contains("\"is_subagent\":true")
+            }
+        )
+
+        let settledParent = try storedSession(parentId)
+        XCTAssertEqual(settledParent["agentLifecycle"] as? String, "idle")
+        XCTAssertEqual(settledParent["runtimeStatus"] as? String, "idle")
+        XCTAssertEqual(settledParent["turnSettled"] as? Bool, true)
+        XCTAssertNil(settledParent["activePromptDepth"])
+        XCTAssertEqual(settledParent["hadPendingBackgroundWorkAtStop"] as? Bool, false)
+
+        let subRecord = try storedSession(subagentId)
+        XCTAssertEqual(subRecord["isSubagent"] as? Bool, true)
+        XCTAssertEqual(subRecord["isRestorable"] as? Bool, false)
+        XCTAssertNil(subRecord["runtimeStatus"])
+
+        let dupStart = state.commands.count
+        let dupStop = runHook(
+            "stop",
+            input: #"{"conversationId":"\#(secondSubagentId)","workspacePaths":["\#(root.path)"],"transcriptPath":"\#(subTx.path)","hook_event_name":"Stop","fullyIdle":true,"last_assistant_message":"Late second subagent"}"#
+        )
+        XCTAssertEqual(dupStop.status, 0, dupStop.stderr)
+        let dupCmds = Array(state.commands.dropFirst(dupStart))
+        XCTAssertFalse(dupCmds.contains { $0.hasPrefix("notify_target_async ") })
+    }
+
+    func testAntigravityStaleOrMismatchedMappedPIDRefreshesFromInferredPID() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("antigravity-pid-refresh")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-pid-\(UUID().uuidString)", isDirectory: true)
+        let workspaceId = "11111111-1111-1111-1111-111111111111"
+        let surfaceId = "22222222-2222-2222-2222-222222222222"
+        let inferredParentPID = Int(ProcessInfo.processInfo.processIdentifier)
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let deadProc = Process()
+        deadProc.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try deadProc.run()
+        deadProc.waitUntilExit()
+        let deadPID = Int(deadProc.processIdentifier)
+
+        func spawnSleep() throws -> Process {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            proc.arguments = ["30"]
+            try proc.run()
+            return proc
+        }
+        let recycledProc = try spawnSleep()
+        let validProc = try spawnSleep()
+        let observedProc = try spawnSleep()
+        defer {
+            for proc in [recycledProc, validProc, observedProc] where proc.isRunning {
+                proc.terminate()
+                proc.waitUntilExit()
+            }
+        }
+        let recycledPID = Int(recycledProc.processIdentifier)
+        let validPID = Int(validProc.processIdentifier)
+        let observedPID = Int(observedProc.processIdentifier)
+        let validIdentity = try XCTUnwrap(AgentPIDProcessIdentity(pid: pid_t(validPID)))
+
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json")
+        let seedStore: [String: Any] = [
+            "version": 1,
+            "sessions": [
+                "obs-session": [
+                    "sessionId": "obs-session",
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "pid": validPID,
+                    "pidStartSeconds": validIdentity.startSeconds,
+                    "pidStartMicroseconds": validIdentity.startMicroseconds,
+                    "startedAt": Date().timeIntervalSince1970,
+                    "updatedAt": Date().timeIntervalSince1970,
+                ],
+                "dead-session": [
+                    "sessionId": "dead-session",
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "pid": deadPID,
+                    "startedAt": Date().timeIntervalSince1970,
+                    "updatedAt": Date().timeIntervalSince1970,
+                ],
+                "recycled-session": [
+                    "sessionId": "recycled-session",
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "pid": recycledPID,
+                    "pidStartSeconds": Int64(1),
+                    "pidStartMicroseconds": Int64(1),
+                    "startedAt": Date().timeIntervalSince1970,
+                    "updatedAt": Date().timeIntervalSince1970,
+                ],
+                "valid-session": [
+                    "sessionId": "valid-session",
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "pid": validPID,
+                    "pidStartSeconds": validIdentity.startSeconds,
+                    "pidStartMicroseconds": validIdentity.startMicroseconds,
+                    "startedAt": Date().timeIntervalSince1970,
+                    "updatedAt": Date().timeIntervalSince1970,
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: seedStore, options: .sortedKeys).write(to: storeURL)
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "feed.push", "surface.resume.set", "workspace.set_auto_title":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        func runPrompt(sessionId: String, extraEnv: [String: String] = [:]) -> ProcessRunResult {
+            var env: [String: String] = [
+                "HOME": root.path,
+                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                "PWD": root.path,
+                "CMUX_SOCKET_PATH": socketPath,
+                "CMUX_WORKSPACE_ID": workspaceId,
+                "CMUX_SURFACE_ID": surfaceId,
+                "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+                "CMUX_CLI_SENTRY_DISABLED": "1",
+            ]
+            for (k, v) in extraEnv { env[k] = v }
+            return runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "antigravity", "prompt-submit"],
+                environment: env,
+                standardInput: #"{"conversationId":"\#(sessionId)","workspacePaths":["\#(root.path)"],"hook_event_name":"PreInvocation","invocationNum":0}"#,
+                timeout: 15
+            )
+        }
+
+        let inferredIdentity = try XCTUnwrap(AgentPIDProcessIdentity(pid: pid_t(inferredParentPID)))
+        func storedRecord(_ id: String) throws -> [String: Any] {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+            let sessions = try XCTUnwrap(json["sessions"] as? [String: Any])
+            return try XCTUnwrap(sessions[id] as? [String: Any])
+        }
+
+        XCTAssertEqual(runPrompt(sessionId: "obs-session", extraEnv: ["CMUX_ANTIGRAVITY_PID": "\(observedPID)"]).status, 0)
+        XCTAssertEqual(try storedRecord("obs-session")["pid"] as? Int, observedPID)
+
+        XCTAssertEqual(runPrompt(sessionId: "dead-session").status, 0)
+        let deadRecord = try storedRecord("dead-session")
+        XCTAssertEqual(deadRecord["pid"] as? Int, inferredParentPID)
+        XCTAssertEqual((deadRecord["pidStartSeconds"] as? NSNumber)?.int64Value, inferredIdentity.startSeconds)
+        XCTAssertEqual((deadRecord["pidStartMicroseconds"] as? NSNumber)?.int64Value, inferredIdentity.startMicroseconds)
+
+        XCTAssertEqual(runPrompt(sessionId: "recycled-session").status, 0)
+        let recycledRecord = try storedRecord("recycled-session")
+        XCTAssertEqual(recycledRecord["pid"] as? Int, inferredParentPID)
+        XCTAssertEqual((recycledRecord["pidStartSeconds"] as? NSNumber)?.int64Value, inferredIdentity.startSeconds)
+        XCTAssertEqual((recycledRecord["pidStartMicroseconds"] as? NSNumber)?.int64Value, inferredIdentity.startMicroseconds)
+
+        XCTAssertEqual(runPrompt(sessionId: "valid-session").status, 0)
+        let validRecord = try storedRecord("valid-session")
+        XCTAssertEqual(validRecord["pid"] as? Int, validPID)
+        XCTAssertEqual((validRecord["pidStartSeconds"] as? NSNumber)?.int64Value, validIdentity.startSeconds)
+        XCTAssertEqual((validRecord["pidStartMicroseconds"] as? NSNumber)?.int64Value, validIdentity.startMicroseconds)
+    }
+
+    func testAntigravityEnqueueCompactionPreservesInvocationNumAndRejectsBooleans() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("antigravity-enqueue-compact")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-compact-\(UUID().uuidString)", isDirectory: true)
+        let workspaceId = "11111111-1111-1111-1111-111111111111"
+        let surfaceId = "22222222-2222-2222-2222-222222222222"
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+        ]
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "agent.hook.enqueue":
+                return self.v2Response(id: id, ok: true, result: ["enqueued": true])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        func enqueuePayload(_ object: [String: Any]) throws -> [String: Any] {
+            let inputData = try JSONSerialization.data(withJSONObject: object)
+            let inputStr = String(decoding: inputData, as: UTF8.self)
+            let cmdStart = state.commands.count
+            let res = runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "enqueue", "antigravity", "prompt-submit"],
+                environment: environment,
+                standardInput: inputStr,
+                timeout: 15
+            )
+            XCTAssertFalse(res.timedOut, res.stderr)
+            XCTAssertEqual(res.status, 0, res.stderr)
+            let enqueueLine = try XCTUnwrap(
+                state.commands.dropFirst(cmdStart).first { $0.contains("\"method\":\"agent.hook.enqueue\"") },
+                "Expected agent.hook.enqueue call, saw \(Array(state.commands.dropFirst(cmdStart)))"
+            )
+            let rpc = try XCTUnwrap(jsonObject(enqueueLine))
+            let params = try XCTUnwrap(rpc["params"] as? [String: Any])
+            let forwardedStr = try XCTUnwrap(params["payload"] as? String)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(forwardedStr.utf8)) as? [String: Any])
+        }
+
+        let compactForwarded = try enqueuePayload([
+            "conversationId": "compact-1",
+            "cwd": root.path,
+            "hook_event_name": "PreInvocation",
+            "invocationNum": 2,
+            "blob": String(repeating: "a", count: 70_000),
+        ])
+        XCTAssertEqual(compactForwarded["invocationNum"] as? Int, 2, "compactClaudeHookObject must preserve invocationNum: \(compactForwarded)")
+
+        // 500 allowedPrompts keep compactClaudeHookObject above 64 KiB, forcing compactAgentHookBehavioralFallback.
+        let hugePrompts: [[String: Any]] = (0..<500).map { idx in
+            ["tool": "Bash", "prompt": "cmd-\(idx)-" + String(repeating: "p", count: 160)]
+        }
+        let fallbackForwarded = try enqueuePayload([
+            "conversationId": "compact-fallback",
+            "cwd": root.path,
+            "hook_event_name": "PreInvocation",
+            "invocationNum": 3,
+            "tool_name": "Bash",
+            "tool_input": ["allowedPrompts": hugePrompts],
+        ])
+        XCTAssertEqual(fallbackForwarded["invocationNum"] as? Int, 3, "compactAgentHookBehavioralFallback must preserve invocationNum: \(fallbackForwarded)")
+        XCTAssertNil(fallbackForwarded["tool_input"], "Expected compactAgentHookBehavioralFallback to strip unmapped tool_input: \(fallbackForwarded)")
+
+        let boolForwarded = try enqueuePayload([
+            "conversationId": "compact-bool",
+            "cwd": root.path,
+            "hook_event_name": "PreInvocation",
+            "invocationNum": true,
+            "blob": String(repeating: "b", count: 70_000),
+        ])
+        XCTAssertNil(boolForwarded["invocationNum"], "Boolean invocationNum must be dropped during compaction, saw \(boolForwarded)")
+
+        let negForwarded = try enqueuePayload([
+            "conversationId": "compact-neg",
+            "cwd": root.path,
+            "hook_event_name": "PreInvocation",
+            "invocationNum": -1,
+            "blob": String(repeating: "c", count: 70_000),
+        ])
+        XCTAssertNil(negForwarded["invocationNum"], "Negative invocationNum must be dropped during compaction, saw \(negForwarded)")
+
+        let largeInt = 9_007_199_254_740_993
+        let largeIntForwarded = try enqueuePayload([
+            "conversationId": "compact-large-int",
+            "cwd": root.path,
+            "hook_event_name": "PreInvocation",
+            "invocationNum": largeInt,
+            "blob": String(repeating: "d", count: 70_000),
+        ])
+        XCTAssertEqual(largeIntForwarded["invocationNum"] as? Int, largeInt)
+    }
+
+    func testAntigravityRelayOriginSkipsLocalTranscriptAndPIDReads() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("antigravity-relay-origin")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-relay-\(UUID().uuidString)", isDirectory: true)
+        let workspaceId = "11111111-1111-1111-1111-111111111111"
+        let surfaceId = "22222222-2222-2222-2222-222222222222"
+        let localParentId = "antigravity-local-parent"
+        let remoteSessionId = "antigravity-remote-parent"
+        let localPID = Int(ProcessInfo.processInfo.processIdentifier)
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let localSubagentTx = root.appendingPathComponent("local-subagent.jsonl")
+        try #"{"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"local only"}"#.appending("\n")
+            .write(to: localSubagentTx, atomically: true, encoding: .utf8)
+
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json")
+        let seedStore: [String: Any] = [
+            "version": 1,
+            "sessions": [
+                localParentId: [
+                    "sessionId": localParentId,
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "pid": localPID,
+                    "agentLifecycle": "running",
+                    "runtimeStatus": "running",
+                    "activePromptDepth": 1,
+                    "turnSettled": false,
+                    "isRestorable": true,
+                    "startedAt": Date().timeIntervalSince1970,
+                    "updatedAt": Date().timeIntervalSince1970,
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: seedStore, options: .sortedKeys).write(to: storeURL)
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "agent.resolve_delivery_target":
+                return self.v2Response(id: id, ok: true, result: [
+                    "source": "surface",
+                    "workspace_id": workspaceId,
+                    "surface_id": surfaceId,
+                ])
+            case "feed.push", "surface.resume.set", "workspace.set_auto_title":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        let relayEnv: [String: String] = [
+            "HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_ANTIGRAVITY_PID": "\(localPID)",
+            "CMUX_AGENT_HOOK_RELAY_ORIGIN": "1",
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+        ]
+
+        let cmdStart = state.commands.count
+        let res = runProcess(
+            executablePath: cliPath,
+            arguments: ["hooks", "antigravity", "prompt-submit"],
+            environment: relayEnv,
+            standardInput: #"{"conversationId":"\#(remoteSessionId)","transcriptPath":"\#(localSubagentTx.path)","hook_event_name":"PreInvocation","invocationNum":0}"#,
+            timeout: 15
+        )
+        XCTAssertFalse(res.timedOut, res.stderr)
+        XCTAssertEqual(res.status, 0, res.stderr)
+        let cmds = Array(state.commands.dropFirst(cmdStart))
+        XCTAssertTrue(
+            cmds.contains { $0.contains("set_status antigravity Running") },
+            "Relay hook must not treat local transcript/PID as local subagent, saw \(cmds)"
+        )
+        XCTAssertTrue(
+            AgentJournalAppendCapture.captures(in: cmds).contains { $0.kind == "agent.turn.started" && !$0.isSubagent },
+            "Relay hook must journal non-subagent turn.started, saw \(cmds)"
+        )
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let sessions = try XCTUnwrap(json["sessions"] as? [String: Any])
+        let remoteRecord = try XCTUnwrap(sessions[remoteSessionId] as? [String: Any])
+        XCTAssertNil(remoteRecord["isSubagent"])
+        XCTAssertNil(remoteRecord["pid"])
+    }
+
     func testHermesAgentNotificationsUseShellHookExtraPayload() throws {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("hermes-notification")
