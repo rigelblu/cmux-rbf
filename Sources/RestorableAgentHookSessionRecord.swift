@@ -16,6 +16,7 @@ struct RestorableAgentHookSessionRecord: Codable, Sendable {
     /// Last hook-observed agent permission mode (e.g. Claude's `permission_mode`).
     var lastPermissionMode: String?
     var isRestorable: Bool?
+    var isSubagent: Bool? = nil // (cm-128.25)
     var agentLifecycle: AgentHibernationLifecycleState?
     /// Whether the last Stop listed a session cron (CLI `ClaudeHookSessionRecord`).
     var hadSessionCronsAtStop: Bool?

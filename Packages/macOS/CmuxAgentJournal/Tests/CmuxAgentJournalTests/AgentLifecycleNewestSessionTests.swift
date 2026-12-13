@@ -137,4 +137,109 @@ struct AgentLifecycleNewestSessionTests {
         #expect(replayed.phases[surface]?[agent] == .error)
         #expect(replayed.usageLimitAgentKeys[surface]?.contains(agent) != true)
     }
+
+    // MARK: - cm-128.25 Antigravity subagent isolation and repeated PreInvocation journal reduction
+
+    @Test func antigravityParentSettlesAfterSubagentAndRecoversFromClearOrMonitoringWithoutWipingWaits() {
+        func agyEvent(
+            _ seq: Int64,
+            _ kind: AgentJournalEventKind,
+            session: String,
+            at ms: Int64,
+            isSubagent: Bool = false,
+            pendingWork: Bool = false,
+            declaredPhase: AgentLifecyclePhase? = nil,
+            nativeEvent: String? = nil,
+            requestId: String? = nil,
+            notify: Bool = false
+        ) -> AgentJournalEvent {
+            AgentJournalEvent(
+                sequence: seq,
+                committedAtMs: 5_000 + seq,
+                draft: AgentJournalEventDraft(
+                    eventId: "agy-\(seq)",
+                    kind: kind,
+                    occurredAtMs: ms,
+                    source: "antigravity",
+                    agentKey: "antigravity",
+                    sessionId: session,
+                    workspaceId: workspace,
+                    surfaceId: surface,
+                    isSubagent: isSubagent,
+                    pendingWork: pendingWork,
+                    nativeEvent: nativeEvent,
+                    declaredPhase: declaredPhase,
+                    attention: (requestId != nil || notify) ? AgentAttentionContext(
+                        requestIdentity: requestId,
+                        notification: notify ? AgentJournalNotification(
+                            title: "Antigravity",
+                            subtitle: "Permission",
+                            body: "Approval needed",
+                            category: "needs-permission"
+                        ) : nil
+                    ) : nil
+                )
+            )
+        }
+
+        func reduceThroughReconciler(_ events: [AgentJournalEvent]) -> AgentLifecyclePhase? {
+            var reconciler = AgentNotificationReconciler()
+            var state = AgentLifecycleReducerState()
+            let reducer = AgentLifecycleReducer()
+            for ev in events {
+                let decision = reconciler.apply(ev)
+                let lifecycle = reconciler.lifecycleEvent(ev)
+                if decision.projectsLifecycle { reducer.apply(lifecycle, to: &state) }
+            }
+            return state.combinedPhase(surfaceId: surface, agentKey: "antigravity")
+        }
+
+        let cleanEvents = [
+            agyEvent(1, .turnStarted, session: "parent", at: 100, nativeEvent: "PreInvocation"),
+            agyEvent(2, .stateChanged, session: "parent", at: 150, declaredPhase: .running, nativeEvent: "PreInvocation"),
+            agyEvent(3, .turnStarted, session: "subagent", at: 200, isSubagent: true, nativeEvent: "PreInvocation"),
+            agyEvent(4, .turnCompleted, session: "parent", at: 250, nativeEvent: "Stop"),
+            agyEvent(5, .turnCompleted, session: "subagent", at: 300, isSubagent: true, nativeEvent: "Stop"),
+        ]
+        #expect(reduceThroughReconciler(cleanEvents) == .idle)
+
+        // Contrast proof: if a subagent leaked an isSubagent: false turnStarted (from unsuppressed feed.push)
+        // newer than parent's last event, newest-live-session hijacks the pane to .running and its own
+        // isSubagent: true turnCompleted cannot clear it.
+        let leakedEvents = [
+            agyEvent(1, .turnStarted, session: "parent", at: 100, nativeEvent: "PreInvocation"),
+            agyEvent(2, .turnCompleted, session: "parent", at: 200, nativeEvent: "Stop"),
+            agyEvent(3, .turnStarted, session: "subagent", at: 250, isSubagent: false, nativeEvent: "UserPromptSubmit"),
+            agyEvent(4, .turnCompleted, session: "subagent", at: 300, isSubagent: true, nativeEvent: "Stop"),
+        ]
+        #expect(reduceThroughReconciler(leakedEvents) == .running)
+
+        let afterClear = [
+            agyEvent(1, .turnStarted, session: "parent", at: 100, nativeEvent: "PreInvocation"),
+            agyEvent(2, .stateChanged, session: "parent", at: 150, declaredPhase: .unknown, nativeEvent: "ClearAgentState"),
+            agyEvent(3, .stateChanged, session: "parent", at: 200, declaredPhase: .running, nativeEvent: "PreInvocation"),
+        ]
+        #expect(reduceThroughReconciler(afterClear) == .running)
+
+        let afterMonitoring = [
+            agyEvent(1, .turnStarted, session: "parent", at: 100, nativeEvent: "PreInvocation"),
+            agyEvent(2, .turnCompleted, session: "parent", at: 150, pendingWork: true, nativeEvent: "Stop"),
+            agyEvent(3, .stateChanged, session: "parent", at: 200, declaredPhase: .running, nativeEvent: "PreInvocation"),
+        ]
+        #expect(reduceThroughReconciler(afterMonitoring) == .running)
+
+        let withOpenWait = [
+            agyEvent(1, .turnStarted, session: "parent", at: 100, nativeEvent: "PreInvocation"),
+            agyEvent(2, .approvalRequested, session: "parent", at: 150, requestId: "req-1", notify: true),
+            agyEvent(3, .stateChanged, session: "parent", at: 200, declaredPhase: .running, nativeEvent: "PreInvocation"),
+        ]
+        #expect(reduceThroughReconciler(withOpenWait) == .needsInput)
+
+        let wipedByTurnStarted = [
+            agyEvent(1, .turnStarted, session: "parent", at: 100, nativeEvent: "PreInvocation"),
+            agyEvent(2, .approvalRequested, session: "parent", at: 150, requestId: "req-1", notify: true),
+            agyEvent(3, .turnStarted, session: "parent", at: 200, nativeEvent: "PreInvocation"),
+        ]
+        #expect(reduceThroughReconciler(wipedByTurnStarted) == .running)
+    }
 }

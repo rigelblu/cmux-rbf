@@ -1,3 +1,4 @@
+import CmuxFoundation // (cm-128.25)
 import Foundation
 import OSLog
 
@@ -7,15 +8,33 @@ nonisolated private let agentHookDeliveryLogger = Logger(
 )
 
 extension CMUXCLI {
-    /// Chooses the live wrapper PID for Codex while preserving legacy precedence for other agents.
+    /// Chooses the live wrapper PID for Codex, or a trusted wrapper-provided / live generation-checked PID
+    /// for Antigravity, while preserving legacy `mappedPID ?? inferredPID` precedence for other agents. (cm-128.25)
     func preferredAgentHookEventPID(
         agentName: String,
         mappedPID: Int?,
-        inferredPID: Int?
+        inferredPID: Int?,
+        observedPID: Int? = nil,
+        mappedIdentity: AgentPIDProcessIdentity? = nil
     ) -> Int? {
-        agentName == "codex"
-            ? inferredPID ?? mappedPID
-            : mappedPID ?? inferredPID
+        if agentName == "codex" {
+            return inferredPID ?? mappedPID
+        }
+        if agentName == "antigravity" {
+            if let observedPID {
+                return observedPID
+            }
+            if let mappedPID,
+               let mappedProcessID = pid_t(exactly: mappedPID),
+               mappedProcessID > 1,
+               let liveIdentity = AgentPIDProcessIdentity(pid: mappedProcessID) {
+                if mappedIdentity == nil || liveIdentity == mappedIdentity {
+                    return mappedPID
+                }
+            }
+            return inferredPID
+        }
+        return mappedPID ?? inferredPID
     }
 
     /// Reports a persistently throttled hook failure without serializing raw transport details.

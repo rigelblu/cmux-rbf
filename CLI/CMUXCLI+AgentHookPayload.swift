@@ -154,6 +154,10 @@ extension CMUXCLI {
                 compact[key] = value
             }
         }
+        // (cm-128.25)
+        if let invocationNum = Self.nonNegativeJSONInteger(object["invocationNum"]) {
+            compact["invocationNum"] = invocationNum
+        }
 
         // The message keys above are capped at 240 characters, so a consumer
         // reading the compacted payload cannot tell a long prompt from a short
@@ -513,5 +517,13 @@ extension CMUXCLI {
 
     func redactClaudeSensitiveSpans(_ value: String) -> String {
         AgentHookNotificationPolicy.redactSensitiveCommand(value)
+    }
+
+    // (cm-128.25)
+    static func nonNegativeJSONInteger(_ raw: Any?) -> Int? {
+        guard let number = raw as? NSNumber else { return nil }
+        guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        guard let value = Int(exactly: number), value >= 0 else { return nil }
+        return value
     }
 }
