@@ -705,6 +705,40 @@ struct PairZoomTests {
         controller.requestPairEqualize()
         #expect(spy.equalizeCount == 2)
     }
+
+    // cmux-rbf #cm-126.12: Scenario 176, on the real pair headers: with the value off the hovered header draws no Figma switch and no board control.
+    @Test
+    @MainActor
+    func realPairHeaderDrawsNoDesignControlsWhenTheHostTurnsThemOff() throws {
+        for shows in [true, false] {
+            let controller = BonsplitController()
+            controller.tabShortcutHintsEnabled = false
+            let first = try #require(controller.focusedPaneId)
+            let second = try #require(controller.splitPane(first, orientation: .horizontal, withTab: Bonsplit.Tab(title: "Page")))
+            try #require(controller.setPairZoom(firstPane: first, secondPane: second, orientation: .horizontal))
+            controller.pairShowsDesignControls = shows
+            let pane = try #require(controller.internalController.paneState(for: second))
+            let host = NSHostingView(rootView: TabBarView(
+                pane: pane, isFocused: false, showSplitButtons: false, presentation: .caption
+            ).environment(controller).environment(controller.internalController))
+            host.frame = NSRect(x: 0, y: 0, width: 635, height: 28)
+            host.layoutSubtreeIfNeeded()
+            func all(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap { all($0) } }
+            let background = try #require(all(host).compactMap { $0 as? TabBarDragAndHoverView.TabBarBackgroundNSView }.first)
+            let event = try #require(NSEvent.enterExitEvent(
+                with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 1, trackingNumber: 0, userData: nil
+            ))
+            background.mouseEntered(with: event)
+            host.layoutSubtreeIfNeeded()
+            try #require(controller.internalController.showsPairHeaderControls(on: second), "the row did not show")
+            let segments = all(host).compactMap { $0 as? NSSegmentedControl }
+            #expect(segments.contains { $0.toolTip(forSegment: 0) == "Side by Side" }, "the arrangement switch must stay")
+            #expect(segments.contains { $0.accessibilityIdentifier() == "paneTabBarControl.figmaPage" } == shows)
+            #expect(segments.contains { $0.segmentCount == 3 } == shows)
+            background.mouseExited(with: event)
+        }
+    }
 }
 
 @MainActor

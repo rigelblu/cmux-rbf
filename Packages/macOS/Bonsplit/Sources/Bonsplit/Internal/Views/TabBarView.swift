@@ -1483,7 +1483,8 @@ struct TabBarView: View {
                 onChooseFigmaPage: { page in
                     guard splitViewController.isInteractive else { return }
                     controller.requestFigmaPage(page)
-                }
+                },
+                showsDesignControls: splitViewController.pairShowsDesignControls // cmux-rbf #cm-126.12
             )
         }
     }

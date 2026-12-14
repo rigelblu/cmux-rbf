@@ -10701,7 +10701,8 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
                 target: .newSplit,
                 asker: asker,
                 wantsFocus: focus,
-                modeEnabled: true
+                modeEnabled: true,
+                secondSide: designFocusSecondSide // cmux-rbf #cm-126.12
             )
             #if DEBUG // cmux-rbf #cm-73.2a
             cmuxDebugLog("designFocus.route \(outcome)")
@@ -10934,7 +10935,8 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
                 target: .newTab,
                 asker: asker,
                 wantsFocus: wantsFocus,
-                modeEnabled: true
+                modeEnabled: true,
+                secondSide: designFocusSecondSide // cmux-rbf #cm-126.12
             )
             #if DEBUG // cmux-rbf #cm-73.2a
             cmuxDebugLog("designFocus.route \(outcome)")
@@ -12298,7 +12300,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         // cmux-rbf #cm-73.2a
         if isDesignFocusActive,
            let tabId = surfaceIdFromPanelId(panelId),
-           (tabId.uuid == currentDesignFocusSelection?.terminalTab.id || tabId.uuid == currentDesignFocusSelection?.figmaTab.id) {
+           (tabId.uuid == currentDesignFocusSelection?.terminalTab.id || tabId.uuid == currentDesignFocusSelection?.pageTab.id) {
             exitDesignFocus(reason: "pairTabDetached")
         }
         guard let tabId = surfaceIdFromPanelId(panelId) else { return nil }
@@ -13132,10 +13134,16 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     private(set) var isDesignFocusActiveTracking: Bool = false
 
     // cmux-rbf #cm-73.2a
-    private(set) var isDesignFocusOrientationPinned: Bool = false
+    var isDesignFocusOrientationPinned: Bool = false // cmux-rbf #cm-126.12: was private(set); Workspace+DesignFocusAgentPane.swift restores a chosen arrangement
 
     // cmux-rbf #cm-73.2a
-    private var isExitingDesignFocus: Bool = false
+    private(set) var isExitingDesignFocus: Bool = false // cmux-rbf #cm-126.12: was private; Workspace+DesignFocusAgentPane.swift reads it
+
+    // cmux-rbf #cm-126.12: set while `enterDesignFocus` enters. With `isExitingDesignFocus`, nothing sets a page's last-in time.
+    private(set) var isEnteringDesignFocus: Bool = false
+
+    /// cmux-rbf #cm-126.12: the event that counts as Tom's own input for a focus change. A test supplies its own.
+    var focusIntentEvent: () -> NSEvent? = { NSApp.currentEvent }
 
     // cmux-rbf #cm-73.2a
     private var pendingBehindMoveTabId: TabID?
@@ -13458,16 +13466,26 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
                 let terminal = terminalPanel(for: panelId)
                 let isTerminal = terminal != nil
                 var isFigma = false
+                var isAgentPane = false // cmux-rbf #cm-126.12
+                var lastInAt: TimeInterval? // cmux-rbf #cm-126.12
                 var owner: UUID?
                 if let browser = browserPanel(for: panelId) {
-                    isFigma = browser.isFigmaPaneForHiddenUnload
+                    isAgentPane = AgentPaneMark.isAgentPaneKind(owner: browser.ownerTerminalSurfaceId, kind: browser.ownedKind) // cmux-rbf #cm-126.12
+                    isFigma = !isAgentPane && browser.isFigmaPaneForHiddenUnload
                     owner = browser.ownerTerminalSurfaceId // cmux-rbf #cm-73.45
-                } else if let deferred = (panels[panelId] as? DeferredBrowserPanel)?.sessionPanelSnapshot.browser,
-                          let address = deferred.urlString.flatMap({ URL(string: $0) }) {
-                    isFigma = FigmaTabMark.applies(
-                        address: address,
-                        showsAddressBar: (deferred.chromeVisibility ?? .visible).isOmnibarVisible
+                    lastInAt = browser.lastInAt // cmux-rbf #cm-126.12
+                } else if let deferred = (panels[panelId] as? DeferredBrowserPanel)?.sessionPanelSnapshot.browser {
+                    // cmux-rbf #cm-126.12: a tab not loaded since a restart reads its kind from its saved record.
+                    isAgentPane = AgentPaneMark.isAgentPaneKind(
+                        owner: deferred.ownerTerminalSurfaceId,
+                        kind: deferred.ownedKind.flatMap(BrowserOwnedKind.init(rawValue:))
                     )
+                    if !isAgentPane, let address = deferred.urlString.flatMap({ URL(string: $0) }) {
+                        isFigma = FigmaTabMark.applies(
+                            address: address,
+                            showsAddressBar: (deferred.chromeVisibility ?? .visible).isOmnibarVisible
+                        )
+                    }
                     owner = deferred.ownerTerminalSurfaceId // cmux-rbf #cm-73.45
                 }
                 tabs.append(
@@ -13476,8 +13494,10 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
                         paneId: paneUUID,
                         isTerminal: isTerminal,
                         isFigma: isFigma,
+                        isAgentPane: isAgentPane, // cmux-rbf #cm-126.12
                         stableSurfaceId: terminal?.stableSurfaceId, // cmux-rbf #cm-73.45
-                        ownerTerminalSurfaceId: isFigma ? owner : nil
+                        ownerTerminalSurfaceId: (isFigma || isAgentPane) ? owner : nil, // cmux-rbf #cm-126.12: an Agent Pane's owner too
+                        lastInAt: lastInAt // cmux-rbf #cm-126.12
                     )
                 )
             }
@@ -13519,6 +13539,8 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     // cmux-rbf #cm-73.2a
     @discardableResult
     func toggleDesignFocus() -> Bool {
+        // cmux-rbf #cm-126.12: the page that has the focus when he presses the key, before anything moves.
+        if let focused = focusedPanelId { recordLastTomWasInPage(focused, event: focusIntentEvent()) }
         if isDesignFocusActive {
             exitDesignFocus(reason: "toggle")
             return true
@@ -13526,29 +13548,39 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
 
         guard layoutMode != .canvas else { return false }
         guard let selection = pickDesignFocusPair() else { return false }
+        return enterDesignFocus(selection)
+    }
+
+    /// cmux-rbf #cm-126.12: enters the mode on a terminal and a page already chosen. The key reaches it through the picker;
+    /// a Figma link Tom clicks enters with the two it already knows.
+    @discardableResult
+    func enterDesignFocus(_ selection: DesignFocusPair.Selection) -> Bool {
+        guard !isDesignFocusActive, layoutMode != .canvas else { return false }
+        isEnteringDesignFocus = true // cmux-rbf #cm-126.12
+        defer { isEnteringDesignFocus = false }
 
         let originalFocusedPane = bonsplitController.focusedPaneId
         let originalFocusedPanel = focusedPanelId
 
         var terminalPaneId = PaneID(id: selection.terminalTab.paneId)
-        var figmaPaneId = PaneID(id: selection.figmaTab.paneId)
+        var figmaPaneId = PaneID(id: selection.pageTab.paneId)
 
         let terminalSelectedTab = bonsplitController.selectedTab(inPane: terminalPaneId)?.id
         let figmaSelectedTab = bonsplitController.selectedTab(inPane: figmaPaneId)?.id
 
         if terminalPaneId == figmaPaneId {
-            let originalIndex = bonsplitController.tabs(inPane: figmaPaneId).firstIndex(where: { $0.id.uuid == selection.figmaTab.id }) ?? 0
+            let originalIndex = bonsplitController.tabs(inPane: figmaPaneId).firstIndex(where: { $0.id.uuid == selection.pageTab.id }) ?? 0
             guard let newPaneId = splitPaneMovingTab(
                 figmaPaneId,
                 orientation: .horizontal,
-                movingTab: TabID(uuid: selection.figmaTab.id),
+                movingTab: TabID(uuid: selection.pageTab.id),
                 insertFirst: false,
                 focusIntent: .preserveCurrent
             ) else {
                 return false
             }
             designFocusMovedTab = DesignFocusMovedTabState(
-                tabId: selection.figmaTab.id,
+                tabId: selection.pageTab.id,
                 originalPaneId: figmaPaneId,
                 originalIndex: originalIndex
             )
@@ -13578,9 +13610,10 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         isDesignFocusActiveTracking = true
         isDesignFocusOrientationPinned = false
         currentDesignFocusSelection = selection
+        bonsplitController.pairShowsDesignControls = !selection.pageTab.isAgentPane // cmux-rbf #cm-126.12
 
         bonsplitController.selectTab(TabID(uuid: selection.terminalTab.id))
-        bonsplitController.selectTab(TabID(uuid: selection.figmaTab.id))
+        bonsplitController.selectTab(TabID(uuid: selection.pageTab.id))
 
         reconcileTerminalPortalVisibilityForCurrentRenderedLayout()
         reconcileBrowserPortalVisibilityForCurrentRenderedLayout(reason: "workspace.toggleDesignFocus")
@@ -13591,7 +13624,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
 
         // cmux-rbf #cm-73.2a
         // Item 1: Focus stays if it was on either of the two, else the terminal. Set explicitly LAST.
-        let figmaPanelId = panelId(forSurfaceId: selection.figmaTab.id)
+        let figmaPanelId = panelId(forSurfaceId: selection.pageTab.id)
         if originalFocusedPanel == figmaPanelId {
             bonsplitController.focusPane(figmaPaneId)
             if let figmaPanelId {
@@ -15797,7 +15830,7 @@ extension Workspace: BonsplitDelegate {
     }
 
     private func shouldTreatCurrentEventAsExplicitFocusIntent() -> Bool {
-        guard let eventType = NSApp.currentEvent?.type else { return false }
+        guard let eventType = focusIntentEvent()?.type else { return false } // cmux-rbf #cm-126.12: a test's event reaches this path too
         return Self.isExplicitFocusInputType(eventType)
     }
 
@@ -15829,15 +15862,14 @@ extension Workspace: BonsplitDelegate {
         event: NSEvent?,
         now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) {
-        guard let event,
-              Self.isExplicitFocusInputType(event.type),
-              now - event.timestamp < Self.lastTerminalInputMaxAge,
+        guard Self.isTomsOwnInput(event, now: now),
               panels[panelId] is TerminalPanel else { return }
         lastTerminalPanelIdTomWasIn = panelId
     }
 
     private func markExplicitFocusIntent(on panelId: UUID) {
-        recordLastTerminalTomWasIn(panelId, event: NSApp.currentEvent) // cmux-rbf #cm-73.45
+        recordLastTerminalTomWasIn(panelId, event: focusIntentEvent()) // cmux-rbf #cm-73.45
+        recordLastTomWasInPage(panelId, event: focusIntentEvent()) // cmux-rbf #cm-126.12
         noteFigmaPageUse(panelId) // cmux-rbf #cm-73.3: MRU follows real focus, never an agent goto.
         guard let pending = pendingNonFocusSplitFocusReassert,
               pending.splitPanelId == panelId else {
@@ -16133,7 +16165,7 @@ extension Workspace: BonsplitDelegate {
         let isDetaching = splitLayout.consumeDetachingMark(tabId)
         // cmux-rbf #cm-73.2a
         if isDesignFocusActive,
-           (tabId.uuid == currentDesignFocusSelection?.terminalTab.id || tabId.uuid == currentDesignFocusSelection?.figmaTab.id) {
+           (tabId.uuid == currentDesignFocusSelection?.terminalTab.id || tabId.uuid == currentDesignFocusSelection?.pageTab.id) {
             exitDesignFocus(reason: isDetaching ? "pairTabDetached" : "pairTabClosed")
         }
         if shouldClearSplitZoom {

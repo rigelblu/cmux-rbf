@@ -70,7 +70,7 @@ struct DesignFocusPairTests {
             focusedPaneId: paneId,
             panes: [pane]
         )
-        #expect(result == .failure(.noFigmaTab))
+        #expect(result == .failure(.noPageTab))
     }
 
     @Test("Refusal: no terminal tab in workspace")
@@ -158,7 +158,7 @@ struct DesignFocusPairTests {
             Issue.record("Expected successful selection")
             return
         }
-        #expect(selection.figmaTab.id == fTab2.id)
+        #expect(selection.pageTab.id == fTab2.id)
         #expect(selection.terminalTab.id == tTab.id)
     }
 
@@ -186,7 +186,7 @@ struct DesignFocusPairTests {
             Issue.record("Expected successful selection")
             return
         }
-        #expect(selection.figmaTab.id == nearFTab.id)
+        #expect(selection.pageTab.id == nearFTab.id)
         #expect(selection.terminalTab.id == tTab.id)
     }
 
@@ -214,7 +214,7 @@ struct DesignFocusPairTests {
             Issue.record("Expected successful selection")
             return
         }
-        #expect(selection.figmaTab.id == fTab.id)
+        #expect(selection.pageTab.id == fTab.id)
         #expect(selection.terminalTab.id == nearTTab.id)
     }
 
@@ -236,8 +236,8 @@ struct DesignFocusPairTests {
             return
         }
         #expect(selection.terminalTab.id == tTab.id)
-        #expect(selection.figmaTab.id == fTab.id)
-        #expect(selection.terminalTab.paneId == selection.figmaTab.paneId)
+        #expect(selection.pageTab.id == fTab.id)
+        #expect(selection.terminalTab.paneId == selection.pageTab.paneId)
     }
 
     @Test("Pick: nearest calculation uses pane frame centres")
@@ -267,7 +267,7 @@ struct DesignFocusPairTests {
             Issue.record("Expected successful selection")
             return
         }
-        #expect(selection.figmaTab.id == closerFTab.id)
+        #expect(selection.pageTab.id == closerFTab.id)
     }
 
     @Test("Pick: focus on pane holding [Figma (selected), shell] picks the shell in the same pane (distance 0)")
@@ -302,7 +302,7 @@ struct DesignFocusPairTests {
             Issue.record("Expected successful selection")
             return
         }
-        #expect(selection.figmaTab.id == fTab.id)
+        #expect(selection.pageTab.id == fTab.id)
         #expect(selection.terminalTab.id == sTab.id)
         #expect(selection.terminalTab.paneId == mixedPaneId)
     }
@@ -453,5 +453,309 @@ struct DesignFocusPairTests {
         }
         #expect(picked.selection.terminalTab.isTerminal)
         #expect(picked.selection.terminalTab.id == r.a.id)
+    }
+}
+
+// cmux-rbf #cm-126.12: the picker chooses an outie too (Scenario 171, cases (a) to (m)).
+extension DesignFocusPairTests {
+
+    private func term(_ pane: UUID, stable: UUID = UUID()) -> DesignFocusPair.Tab {
+        DesignFocusPair.Tab(id: UUID(), paneId: pane, isTerminal: true, isFigma: false, stableSurfaceId: stable)
+    }
+
+    private func outie(_ pane: UUID, owner: UUID?, lastIn: TimeInterval? = nil) -> DesignFocusPair.Tab {
+        DesignFocusPair.Tab(
+            id: UUID(), paneId: pane, isTerminal: false, isFigma: false, isAgentPane: true,
+            ownerTerminalSurfaceId: owner, lastInAt: lastIn
+        )
+    }
+
+    private func board(_ pane: UUID, owner: UUID? = nil, lastIn: TimeInterval? = nil) -> DesignFocusPair.Tab {
+        DesignFocusPair.Tab(
+            id: UUID(), paneId: pane, isTerminal: false, isFigma: true,
+            ownerTerminalSurfaceId: owner, lastInAt: lastIn
+        )
+    }
+
+    private func plain(_ pane: UUID) -> DesignFocusPair.Tab {
+        DesignFocusPair.Tab(id: UUID(), paneId: pane, isTerminal: false, isFigma: false)
+    }
+
+    /// A pane in column `x`, 100 wide, in pane order as given.
+    private func column(_ x: Int, _ id: UUID, _ tabs: [DesignFocusPair.Tab], selected: DesignFocusPair.Tab? = nil) -> DesignFocusPair.Pane {
+        DesignFocusPair.Pane(
+            id: id,
+            frame: CGRect(x: x * 100, y: 0, width: 100, height: 100),
+            tabs: tabs,
+            selectedTabId: (selected ?? tabs.first)?.id
+        )
+    }
+
+    private func pick(
+        focused: UUID?, _ panes: [DesignFocusPair.Pane], last: UUID? = nil
+    ) -> Result<(selection: DesignFocusPair.Selection, rule: DesignFocusPair.TerminalRule), DesignFocusPair.Refusal> {
+        DesignFocusPair.pickWithRule(isCanvasLayout: false, focusedPaneId: focused, panes: panes, lastTerminalTabId: last)
+    }
+
+    @Test("171 (a) focus in an outie: that outie and its own terminal, even with a nearer terminal and a Figma pane")
+    func s171a_focusInAnOutiePicksItAndItsTerminal() throws {
+        let a = UUID(), b = UUID()
+        let (pA, pB, pF, pO) = (UUID(), UUID(), UUID(), UUID())
+        let tA = term(pA, stable: a), tB = term(pB, stable: b)
+        let f = board(pF), o = outie(pO, owner: a)
+        let panes = [column(0, pA, [tA]), column(2, pF, [f]), column(3, pB, [tB]), column(4, pO, [o])]
+
+        let picked = try pick(focused: pO, panes).get()
+
+        #expect(picked.selection.pageTab.id == o.id)
+        #expect(picked.selection.terminalTab.id == tA.id)
+        #expect(picked.rule == .owner)
+    }
+
+    @Test("171 (b) focus in a Figma pane: that pane, even when the outie was used later")
+    func s171b_focusInAFigmaPaneWinsOverALaterOutie() throws {
+        let a = UUID()
+        let (pT, pO, pF) = (UUID(), UUID(), UUID())
+        let t = term(pT, stable: a), o = outie(pO, owner: a, lastIn: 100), f = board(pF, owner: a, lastIn: 1)
+        let panes = [column(0, pT, [t]), column(1, pO, [o]), column(2, pF, [f])]
+
+        let picked = try pick(focused: pF, panes).get()
+
+        #expect(picked.selection.pageTab.id == f.id)
+    }
+
+    @Test("171 (c) from a terminal with both: the later last-in time wins, each way round")
+    func s171c_laterLastInWinsEachWay() throws {
+        let a = UUID()
+        for (outieAt, boardAt, winner) in [(10.0, 5.0, "outie"), (5.0, 10.0, "board")] {
+            let (pT, pO, pF) = (UUID(), UUID(), UUID())
+            let t = term(pT, stable: a), o = outie(pO, owner: a, lastIn: outieAt), f = board(pF, owner: a, lastIn: boardAt)
+            // The Figma pane is the nearer, so only the time can pick the outie.
+            let panes = [column(0, pT, [t]), column(1, pF, [f]), column(5, pO, [o])]
+
+            let picked = try pick(focused: pT, panes).get()
+
+            #expect(picked.selection.pageTab.id == (winner == "outie" ? o.id : f.id), "winner should be the \(winner)")
+            #expect(picked.selection.terminalTab.id == t.id)
+        }
+    }
+
+    @Test("171 (d) none has a last-in time: the nearest wins, and Figma wins a tie")
+    func s171d_nearestWinsAndFigmaWinsATie() throws {
+        let a = UUID()
+        do { // the outie is nearer
+            let (pT, pO, pF) = (UUID(), UUID(), UUID())
+            let t = term(pT, stable: a), o = outie(pO, owner: a), f = board(pF, owner: a)
+            let picked = try pick(focused: pT, [column(0, pT, [t]), column(1, pO, [o]), column(4, pF, [f])]).get()
+            #expect(picked.selection.pageTab.id == o.id)
+        }
+        do { // the board is nearer
+            let (pT, pO, pF) = (UUID(), UUID(), UUID())
+            let t = term(pT, stable: a), o = outie(pO, owner: a), f = board(pF, owner: a)
+            let picked = try pick(focused: pT, [column(0, pT, [t]), column(1, pF, [f]), column(4, pO, [o])]).get()
+            #expect(picked.selection.pageTab.id == f.id)
+        }
+        do { // the same distance either side of the terminal
+            let (pT, pO, pF) = (UUID(), UUID(), UUID())
+            let t = term(pT, stable: a), o = outie(pO, owner: a), f = board(pF, owner: a)
+            let picked = try pick(focused: pT, [column(1, pO, [o]), column(2, pT, [t]), column(3, pF, [f])]).get()
+            #expect(picked.selection.pageTab.id == f.id, "a tie went to the outie")
+        }
+    }
+
+    @Test("171 (e) two agents each with an outie and a board, B's board nearer: from A's terminal never B's")
+    func s171e_anotherAgentsPagesNeverWin() throws {
+        let a = UUID(), b = UUID()
+        for (outieAt, boardAt) in [(nil, 10.0), (10.0, nil), (nil, nil)] as [(TimeInterval?, TimeInterval?)] {
+            let (pA, pB, pOA, pFA, pOB, pFB) = (UUID(), UUID(), UUID(), UUID(), UUID(), UUID())
+            let tA = term(pA, stable: a), tB = term(pB, stable: b)
+            let oA = outie(pOA, owner: a, lastIn: outieAt), fA = board(pFA, owner: a, lastIn: boardAt)
+            let oB = outie(pOB, owner: b, lastIn: 999), fB = board(pFB, owner: b, lastIn: 999)
+            let panes = [
+                column(0, pA, [tA]), column(1, pFB, [fB]), column(2, pOB, [oB]), column(3, pB, [tB]),
+                column(8, pOA, [oA]), column(9, pFA, [fA])
+            ]
+
+            let picked = try pick(focused: pA, panes).get()
+
+            // With no time at all, the nearest of A's own two is the outie.
+            let expected = boardAt != nil ? fA.id : oA.id
+            #expect(picked.selection.pageTab.id == expected, "last in: outie \(String(describing: outieAt)), board \(String(describing: boardAt))")
+            #expect(picked.selection.terminalTab.id == tA.id)
+        }
+    }
+
+    @Test("171 (f) one agent with two boards and an outie: the one of the three he was last in, the farther board included")
+    func s171f_theFartherBoardCanWin() throws {
+        let a = UUID()
+        let (pT, pO, pF1, pF2) = (UUID(), UUID(), UUID(), UUID())
+        let t = term(pT, stable: a), o = outie(pO, owner: a, lastIn: 5)
+        let f1 = board(pF1, owner: a, lastIn: 6), f2 = board(pF2, owner: a, lastIn: 7)
+        let panes = [column(0, pT, [t]), column(1, pO, [o]), column(2, pF1, [f1]), column(9, pF2, [f2])]
+
+        let picked = try pick(focused: pT, panes).get()
+
+        #expect(picked.selection.pageTab.id == f2.id)
+    }
+
+    @Test("171 (g) a board nobody owns can win")
+    func s171g_aBoardNobodyOwnsCanWin() throws {
+        let a = UUID()
+        let (pT, pO, pF) = (UUID(), UUID(), UUID())
+        let t = term(pT, stable: a), o = outie(pO, owner: a, lastIn: 1), f = board(pF, owner: nil, lastIn: 2)
+        let panes = [column(0, pT, [t]), column(1, pO, [o]), column(6, pF, [f])]
+
+        let picked = try pick(focused: pT, panes).get()
+
+        #expect(picked.selection.pageTab.id == f.id)
+    }
+
+    @Test("171 (h) from a terminal with no outie, another agent's outie is never picked: no page, so a refusal")
+    func s171h_anotherAgentsOutieIsNeverPicked() {
+        let a = UUID(), b = UUID()
+        let (pA, pB, pO) = (UUID(), UUID(), UUID())
+        let tA = term(pA, stable: a), tB = term(pB, stable: b), oB = outie(pO, owner: b, lastIn: 50)
+
+        let result = pick(focused: pA, [column(0, pA, [tA]), column(1, pO, [oB]), column(2, pB, [tB])])
+
+        #expect(result.isFailure(.noPageTab), "got \(result)")
+    }
+
+    @Test("171 (i) two outies of one terminal: the first in pane order, whatever their times")
+    func s171i_theFirstOutieInPaneOrder() throws {
+        let a = UUID()
+        let (pT, pO1, pO2) = (UUID(), UUID(), UUID())
+        let t = term(pT, stable: a), o1 = outie(pO1, owner: a, lastIn: 1), o2 = outie(pO2, owner: a, lastIn: 100)
+
+        let picked = try pick(focused: pT, [column(0, pT, [t]), column(1, pO1, [o1]), column(2, pO2, [o2])]).get()
+
+        #expect(picked.selection.pageTab.id == o1.id)
+    }
+
+    @Test("171 (j) an outie whose terminal closed, focused: the terminal he was last in, else the nearest")
+    func s171j_anOutieWhoseTerminalClosed() throws {
+        let gone = UUID()
+        let (pT1, pT2, pO) = (UUID(), UUID(), UUID())
+        let t1 = term(pT1), t2 = term(pT2), o = outie(pO, owner: gone)
+        let panes = [column(0, pT1, [t1]), column(5, pT2, [t2]), column(6, pO, [o])]
+
+        let withLast = try pick(focused: pO, panes, last: t1.id).get()
+        #expect(withLast.selection.pageTab.id == o.id)
+        #expect(withLast.selection.terminalTab.id == t1.id)
+        #expect(withLast.rule == .last)
+
+        let none = try pick(focused: pO, panes).get()
+        #expect(none.selection.terminalTab.id == t2.id)
+        #expect(none.rule == .nearest)
+    }
+
+    @Test("171 (k) from a notes pane: the latest last-in time among every outie and board, else the nearest, with that outie's own terminal")
+    func s171k_fromANotesPane() throws {
+        let a = UUID(), b = UUID()
+        let (pN, pA, pOA, pB, pOB) = (UUID(), UUID(), UUID(), UUID(), UUID())
+        let notes = plain(pN)
+        let tA = term(pA, stable: a), tB = term(pB, stable: b)
+        for (atA, atB) in [(nil, 9.0), (9.0, nil), (nil, nil)] as [(TimeInterval?, TimeInterval?)] {
+            let oA = outie(pOA, owner: a, lastIn: atA), oB = outie(pOB, owner: b, lastIn: atB)
+            let panes = [column(0, pN, [notes]), column(1, pOA, [oA]), column(2, pA, [tA]), column(5, pOB, [oB]), column(6, pB, [tB])]
+
+            let picked = try pick(focused: pN, panes).get()
+
+            let expectOutie = atB != nil ? oB : oA
+            #expect(picked.selection.pageTab.id == expectOutie.id, "times \(String(describing: atA)) / \(String(describing: atB))")
+            #expect(picked.selection.terminalTab.id == (expectOutie.id == oB.id ? tB.id : tA.id))
+        }
+    }
+
+    @Test("171 from a notes pane, an outie whose terminal closed is never picked, however near and late")
+    func s171_aClosedTerminalsOutieIsNotPickedFromANotesPane() throws {
+        let a = UUID(), gone = UUID()
+        let (pN, pGone, pA, pOA) = (UUID(), UUID(), UUID(), UUID())
+        let notes = plain(pN), orphan = outie(pGone, owner: gone, lastIn: 99)
+        let tA = term(pA, stable: a), oA = outie(pOA, owner: a, lastIn: 1)
+        let panes = [column(0, pN, [notes]), column(1, pGone, [orphan]), column(5, pOA, [oA]), column(6, pA, [tA])]
+
+        let picked = try pick(focused: pN, panes).get()
+
+        #expect(picked.selection.pageTab.id == oA.id, "the outie of a closed terminal was picked")
+        #expect(picked.selection.terminalTab.id == tA.id)
+    }
+
+    @Test("171 (l) an outie as a tab behind its terminal, and nothing focused, each give an answer")
+    func s171l_anOutieBehindItsTerminal() throws {
+        let a = UUID()
+        let pP = UUID()
+        let t = term(pP, stable: a), o = outie(pP, owner: a)
+        let pane = column(0, pP, [t, o], selected: t)
+
+        for focused in [pP, nil] as [UUID?] {
+            let picked = try pick(focused: focused, [pane]).get()
+            #expect(picked.selection.pageTab.id == o.id, "focused: \(String(describing: focused))")
+            #expect(picked.selection.terminalTab.id == t.id)
+        }
+    }
+
+    @Test("171 (m) with no outie anywhere, a Figma pair is chosen as before: focus, owner, last terminal, nearest, another agent's board too")
+    func s171m_noOutieChangesNothing() throws {
+        let a = UUID(), b = UUID()
+        let (pA, pB, pF1, pF2) = (UUID(), UUID(), UUID(), UUID())
+        let tA = term(pA, stable: a), tB = term(pB, stable: b)
+        let f1 = board(pF1, owner: b), f2 = board(pF2, owner: nil)
+        let panes = [column(0, pA, [tA]), column(1, pF1, [f1]), column(2, pB, [tB]), column(3, pF2, [f2])]
+
+        // From A's terminal the nearest board wins, though B owns it: today's rule, which has no outie to protect.
+        let fromTerminal = try pick(focused: pA, panes).get()
+        #expect(fromTerminal.selection.pageTab.id == f1.id)
+        #expect(fromTerminal.selection.terminalTab.id == tA.id)
+        #expect(fromTerminal.rule == .focused)
+        // From a focused board: that board, and its owner's terminal.
+        let fromBoard = try pick(focused: pF1, panes).get()
+        #expect(fromBoard.selection.pageTab.id == f1.id)
+        #expect(fromBoard.selection.terminalTab.id == tB.id)
+        #expect(fromBoard.rule == .owner)
+        // An unowned board takes the terminal he was last in.
+        let unowned = try pick(focused: pF2, panes, last: tA.id).get()
+        #expect(unowned.selection.terminalTab.id == tA.id)
+        #expect(unowned.rule == .last)
+        // Nothing focused: the first board in pane order.
+        let nothing = try pick(focused: nil, panes).get()
+        #expect(nothing.selection.pageTab.id == f1.id)
+    }
+}
+
+extension DesignFocusPairTests {
+
+    @Test("171 with nothing focused and no last-in time, the first pane's candidates compete and Figma wins there")
+    func s171_noFocusFigmaWinsInTheFirstPane() throws {
+        let a = UUID()
+        let pP = UUID(), pO = UUID()
+        let t = term(pP, stable: a), o = outie(pP, owner: a), f = board(pP, owner: a)
+        let far = outie(pO, owner: a)
+        // The Agent Pane is listed before the Figma tab in the first pane; a farther pane holds another Agent Pane.
+        let panes = [column(0, pP, [t, o, f], selected: t), column(5, pO, [far])]
+
+        let picked = try pick(focused: nil, panes).get()
+
+        #expect(picked.selection.pageTab.id == f.id, "the Agent Pane beat Figma in the first pane")
+    }
+
+    @Test("171 with no last-in times, the nearest pane's selected Figma tab wins over a farther Agent Pane")
+    func s171_theNearestPanesSelectedFigmaTabWins() throws {
+        let a = UUID()
+        let (pT, pF, pO) = (UUID(), UUID(), UUID())
+        let t = term(pT, stable: a), f1 = board(pF, owner: a), f2 = board(pF, owner: a), o = outie(pO, owner: a)
+        let panes = [column(0, pT, [t]), column(1, pF, [f1, f2], selected: f2), column(9, pO, [o])]
+
+        let picked = try pick(focused: pT, panes).get()
+
+        #expect(picked.selection.pageTab.id == f2.id)
+    }
+}
+
+private extension Result {
+    /// Whether this is a failure carrying `error`.
+    func isFailure(_ error: Failure) -> Bool where Failure: Equatable {
+        if case .failure(let e) = self { return e == error }
+        return false
     }
 }

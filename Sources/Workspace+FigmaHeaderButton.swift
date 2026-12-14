@@ -46,6 +46,17 @@ extension Workspace {
             openExternally(address)
             return nil
         }
+        // cmux-rbf #cm-126.12: with an Agent Pane as the pair's second side the page takes its place. The pane it opens in is
+        // the one that has the keyboard after leaving, since the one asked for may have been the temporary one the mode made.
+        if designFocusSecondSide == .agentPane {
+            return openFigmaPageInPlaceOfAgentPane { [self] in
+                let target = bonsplitController.allPaneIds.contains(paneId) ? paneId : (bonsplitController.focusedPaneId ?? paneId)
+                return newFigmaSurface(
+                    inPane: target, address: address, focus: focus, insertAtEnd: insertAtEnd,
+                    defaults: defaults, openExternally: openExternally
+                )
+            }
+        }
         let made: BrowserPanel?
         // cmux-rbf #cm-126.3: the button's pane is split when it holds an Agent Pane.
         if agentPaneFreePane(paneId) == nil {

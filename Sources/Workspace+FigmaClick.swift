@@ -45,26 +45,47 @@ extension Workspace {
             guard let destination = figmaClickDestination(for: url, node: nil, page: page, defaults: defaults) else {
                 return false
             }
-            let request = BrowserSplitRequest(
-                url: destination.url,
-                focus: true,
-                preferredProfileID: nil,
-                // The two flags that make the pane chrome-free, as `open` sends them.
-                chromeVisibility: BrowserChromeVisibility(omnibarVisible: false),
-                transparentBackground: true,
-                bypassRemoteProxy: false,
-                designFocusAsker: .user // cmux-rbf #cm-73.2a
-            )
-            guard let placement = BrowserSplitContainer.workspace(self).openBrowserToRight(
-                of: sourcePanelId,
-                request: request
-            ) else { return false }
-            // cmux-rbf #cm-73.45: a link Tom clicks makes that terminal the pane's owner, unlike the board layout's rule.
-            setFigmaPaneOwner(figmaPanelId: placement.panel.id, callerPanelId: sourcePanelId, via: .click)
-            publishSocketReadSnapshotForClick()
-            return true
+            // cmux-rbf #cm-126.12: the closure is what runs outside the mode when the Agent Pane is the pair's second side.
+            let openNewPage: () -> BrowserPanel? = { [self] in
+                let request = BrowserSplitRequest(
+                    url: destination.url,
+                    focus: true,
+                    preferredProfileID: nil,
+                    // The two flags that make the pane chrome-free, as `open` sends them.
+                    chromeVisibility: BrowserChromeVisibility(omnibarVisible: false),
+                    transparentBackground: true,
+                    bypassRemoteProxy: false,
+                    designFocusAsker: .user // cmux-rbf #cm-73.2a
+                )
+                guard let placement = BrowserSplitContainer.workspace(self).openBrowserToRight(
+                    of: sourcePanelId,
+                    request: request
+                ) else { return nil }
+                // cmux-rbf #cm-73.45: a link Tom clicks makes that terminal the pane's owner, unlike the board layout's rule.
+                setFigmaPaneOwner(figmaPanelId: placement.panel.id, callerPanelId: sourcePanelId, via: .click)
+                publishSocketReadSnapshotForClick()
+                return placement.panel
+            }
+            if designFocusSecondSide == .agentPane {
+                return openFigmaPageInPlaceOfAgentPane(openNewPage) != nil // cmux-rbf #cm-126.12: no page, no "taken"; the caller goes on
+            }
+            return openNewPage() != nil
 
         case .move(let paneId, let node):
+            // cmux-rbf #cm-126.12: every check that can refuse comes before anything moves.
+            if designFocusSecondSide == .agentPane {
+                guard let address = panes.first(where: { $0.id == paneId })?.address,
+                      let document = FigmaPaneURL.documentURL(fromPaneURL: address, wrapper: page),
+                      figmaClickDestination(for: document, node: node, page: page, defaults: defaults) != nil
+                else { return false }
+                return openFigmaPageInPlaceOfAgentPane { [self] in
+                    focusPanel(paneId)
+                    guard let panel = panels[paneId] as? BrowserPanel,
+                          panel.gotoFigmaNode(node, wrapper: page, defaults: defaults) else { return nil }
+                    setFigmaPaneOwner(figmaPanelId: paneId, callerPanelId: sourcePanelId, via: .click) // cmux-rbf #cm-73.45
+                    return panel
+                } != nil
+            }
             // cmux-rbf #cm-73.2a
             if isDesignFocusActive, let targetPane = self.paneId(forPanelId: paneId) {
                 makeDesignFocusFigmaSide(paneId: targetPane)
@@ -83,6 +104,14 @@ extension Workspace {
             return moved
 
         case .bringForward(let paneId):
+            // cmux-rbf #cm-126.12
+            if designFocusSecondSide == .agentPane {
+                return openFigmaPageInPlaceOfAgentPane { [self] in
+                    focusPanel(paneId)
+                    setFigmaPaneOwner(figmaPanelId: paneId, callerPanelId: sourcePanelId, via: .click) // cmux-rbf #cm-73.45
+                    return panels[paneId] as? BrowserPanel
+                } != nil
+            }
             // cmux-rbf #cm-73.2a
             if isDesignFocusActive, let targetPane = self.paneId(forPanelId: paneId) {
                 makeDesignFocusFigmaSide(paneId: targetPane)

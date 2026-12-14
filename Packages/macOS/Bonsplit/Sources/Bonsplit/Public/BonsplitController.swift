@@ -1065,6 +1065,13 @@ public final class BonsplitController {
         delegate?.pairBoardControlState(for: self)
     }
 
+    /// cmux-rbf #cm-126.12: whether the pair's hover row draws Figma's Preview / Editor switch and the board layout control.
+    /// The host sets it with the pair; false when the second pane shows an Agent Pane.
+    public var pairShowsDesignControls: Bool {
+        get { internalController.pairShowsDesignControls }
+        set { if internalController.pairShowsDesignControls != newValue { internalController.pairShowsDesignControls = newValue } }
+    }
+
     /// cmux-rbf #cm-73.3: reads the host's showing Figma side without retaining its observable model.
     public func pairFigmaPage() -> PairFigmaPage? {
         delegate?.pairFigmaPage(for: self)

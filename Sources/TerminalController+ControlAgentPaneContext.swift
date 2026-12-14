@@ -12,7 +12,7 @@ extension TerminalController: ControlAgentPaneContext {
 
     /// Read-only. In order: the caller's terminal and its workspace, the page
     /// (scheme, Figma address, the URL allowlist, the insecure-HTTP rule), the
-    /// browser setting, then Design Focus and the caller's panes. Without the
+    /// browser setting, then whether Design Focus hides the caller's Agent Pane (hold) and the caller's panes (cmux-rbf #cm-126.12). Without the
     /// allowlist and insecure-HTTP checks here, `BrowserPanel.navigate` would stop
     /// a blocked page inside itself and still answer `navigated`, or raise the
     /// insecure-connection sheet on Tom's window.
@@ -57,7 +57,8 @@ extension TerminalController: ControlAgentPaneContext {
         let owner = terminal.stableSurfaceId
         let panes = workspace.agentPanes(ownedBy: owner)
         let action: ControlAgentPanePlan.Action
-        if workspace.isDesignFocusActive {
+        // cmux-rbf #cm-126.12: a post holds only while the mode hides the pane its post goes to.
+        if workspace.isDesignFocusActive, !workspace.designFocusShows(panes.first) {
             action = .hold(panelID: panes.first, others: max(panes.count - 1, 0))
         } else {
             switch AgentPaneMark.placement(panes: panes) {
@@ -102,7 +103,7 @@ extension TerminalController: ControlAgentPaneContext {
 
     /// The same, with the defaults the browser settings are read from, so a test never reads or flips Tom's own.
     /// In order: the caller, its first Agent Pane (none: nothing to clear), the same local-file and browser
-    /// settings `show` applies to a `file://` page, then Design Focus (hold) or an already-cleared pane (no change).
+    /// settings `show` applies to a `file://` page, then Design Focus hiding the pane (hold) or an already-cleared pane (no change) (cmux-rbf #cm-126.12).
     func controlAgentPaneClearCheck(surfaceID: UUID, defaults: UserDefaults) -> ControlAgentPaneCheck {
         let workspace: Workspace
         let terminal: TerminalPanel
@@ -138,7 +139,7 @@ extension TerminalController: ControlAgentPaneContext {
         if let agentPane, workspace.agentPaneIsCleared(agentPane), !heldShow {
             // Already cleared, and no held page to retire: a no-op, even under Design Focus.
             action = .alreadyCleared(panelID: agentPane, others: others)
-        } else if workspace.isDesignFocusActive {
+        } else if workspace.isDesignFocusActive, !workspace.designFocusShows(agentPane) { // cmux-rbf #cm-126.12
             action = .holdClear(panelID: agentPane, others: others)
         } else if let agentPane {
             action = .clear(panelID: agentPane, others: others)
@@ -171,6 +172,7 @@ extension TerminalController: ControlAgentPaneContext {
             action = .opened
         case .navigate(let agentPaneID, let count):
             guard workspace.navigateAgentPane(agentPaneID, to: plan.url, agent: plan.agent) != nil else { return nil }
+            workspace.dropHeldAgentPaneUpdate(owner: plan.ownerStableID) // cmux-rbf #cm-126.12
             agentPane = agentPaneID
             others = count
             action = .navigated
@@ -181,6 +183,7 @@ extension TerminalController: ControlAgentPaneContext {
             action = .heldDesignFocus
         case .clear(let agentPaneID, let count):
             guard workspace.clearAgentPane(agentPaneID) != nil else { return nil }
+            workspace.dropHeldAgentPaneUpdate(owner: plan.ownerStableID) // cmux-rbf #cm-126.12
             agentPane = agentPaneID
             others = count
             action = .cleared

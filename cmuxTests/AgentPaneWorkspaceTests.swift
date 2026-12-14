@@ -2327,3 +2327,211 @@ private final class AgentPaneForcedNoLocalFilesDefaults: UserDefaults, @unchecke
         defaultName == ManagedDevicePolicyKey.browserAllowLocalFiles.rawValue
     }
 }
+
+// cmux-rbf #cm-126.12: Design Focus takes the Agent Pane (Scenario 173). A post to the Agent Pane the mode shows takes effect
+// at once; a post to one the mode hides waits. Tests enter through `enterOutiePair`, the key's path.
+extension AgentPaneWorkspaceTests {
+
+    private static let socketWorker = DispatchQueue(label: "cm-126.12.socket-worker")
+    private static let page3 = URL(string: "https://127.0.0.1:9/three")!
+
+    @discardableResult
+    private func enterOutiePair(_ rig: Rig, outie: BrowserPanel) throws -> Bool {
+        let terminalPane = try rig.pane(of: rig.terminalA.id)
+        let outiePane = try rig.pane(of: outie.id)
+        // The key from the outie: a focused page wins the pick, so a Figma tab elsewhere can't take the pair.
+        rig.workspace.focusPanel(outie.id)
+        _ = rig.workspace.toggleDesignFocus()
+        rig.workspace.focusPanel(rig.terminalA.id)
+        try #require(rig.workspace.bonsplitController.pairZoomPanes?.first == terminalPane)
+        try #require(rig.workspace.bonsplitController.pairZoomPanes?.second == outiePane)
+        return true
+    }
+
+    private func socketOnWorker(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+        let request: [String: Any] = ["jsonrpc": "2.0", "id": method, "method": method, "params": params]
+        let line = try #require(String(data: try JSONSerialization.data(withJSONObject: request), encoding: .utf8))
+        let controller = TerminalController.shared
+        let raw = await withCheckedContinuation { continuation in
+            Self.socketWorker.async { continuation.resume(returning: controller.handleSocketLine(line)) }
+        }
+        return try #require(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+    }
+
+    @Test("173 with the mode on the outie, show from its terminal answers navigated and the pane shows the new page at once")
+    func outieShowFromItsTerminalNavigatesAtOnce() throws {
+        try withRig { rig in
+            let outie = try rig.browser(rig.show(from: rig.terminalA, Self.page1)?.surfaceID)
+            try enterOutiePair(rig, outie: outie)
+            let pairBefore = rig.workspace.bonsplitController.pairZoomPanes
+            let focusBefore = rig.workspace.focusedPanelId
+
+            let applied = try #require(rig.show(from: rig.terminalA, Self.page2))
+
+            #expect(applied.action == .navigated, "answered \(applied.action)")
+            #expect(outie.currentURL == Self.page2, "the outie shows \(String(describing: outie.currentURL))")
+            #expect(rig.workspace.heldAgentPaneUpdates.isEmpty, "a post was held: \(rig.workspace.heldAgentPaneUpdates)")
+            #expect(rig.workspace.isDesignFocusActive)
+            #expect(rig.workspace.bonsplitController.pairZoomPanes?.first == pairBefore?.first)
+            #expect(rig.workspace.bonsplitController.pairZoomPanes?.second == pairBefore?.second)
+            #expect(rig.workspace.focusedPanelId == focusBefore)
+            #expect(rig.externallyOpened.isEmpty, "the default browser was handed \(rig.externallyOpened)")
+        }
+    }
+
+    @Test("173 clear from its terminal answers cleared at once, and nothing is held")
+    func outieClearFromItsTerminalClearsAtOnce() throws {
+        try withRig { rig in
+            let outie = try rig.browser(rig.show(from: rig.terminalA, Self.page1)?.surfaceID)
+            try enterOutiePair(rig, outie: outie)
+
+            let applied = try #require(rig.clear(from: rig.terminalA))
+
+            #expect(applied.action == .cleared, "answered \(applied.action)")
+            #expect(rig.workspace.agentPaneIsCleared(outie.id))
+            #expect(rig.workspace.heldAgentPaneUpdates.isEmpty, "a clear was held: \(rig.workspace.heldAgentPaneUpdates)")
+            #expect(rig.workspace.isDesignFocusActive)
+        }
+    }
+
+    @Test("173 show from another agent's terminal is held: its outie is unchanged until the mode ends, then changed")
+    func anotherTerminalsShowIsHeldThenShownOnLeaving() throws {
+        try withRig { rig in
+            let b = try rig.addTerminal()
+            let outieB = try rig.browser(rig.show(from: b, Self.page1)?.surfaceID)
+            let outieA = try rig.browser(rig.show(from: rig.terminalA, Self.page1)?.surfaceID)
+            try enterOutiePair(rig, outie: outieA)
+
+            let held = try #require(rig.show(from: b, Self.page2))
+
+            #expect(held.action == .heldDesignFocus, "answered \(held.action)")
+            #expect(outieB.currentURL == Self.page1)
+            #expect(outieA.currentURL == Self.page1)
+            rig.workspace.exitDesignFocus(reason: "test")
+            #expect(outieB.currentURL == Self.page2, "the held page was not shown on leaving")
+        }
+    }
+
+    @Test("173 with the mode on the agent's Figma pane, show and clear from the same terminal are held, as today (a control)")
+    func figmaPairStillHoldsShowAndClearFromTheSameTerminal() throws {
+        try withRig { rig in
+            let outie = try rig.browser(rig.show(from: rig.terminalA, Self.page1)?.surfaceID)
+            let figma = try #require(rig.workspace.newBrowserSplit(
+                from: rig.terminalA.id, orientation: .horizontal, url: URL(string: agentPaneFigmaLink), focus: false,
+                allowsExternalBrowserFallback: false,
+                chromeVisibility: BrowserChromeVisibility(omnibarVisible: false)
+            ))
+            let figmaPane = try rig.pane(of: figma.id)
+            // The key from the Figma pane, so the pair is the Figma one before and after the outie can be picked.
+            rig.workspace.focusPanel(figma.id)
+            #expect(rig.workspace.toggleDesignFocus())
+            #expect(rig.workspace.bonsplitController.pairZoomPanes?.second == figmaPane)
+
+            let held = try #require(rig.show(from: rig.terminalA, Self.page2))
+            #expect(held.action == .heldDesignFocus, "answered \(held.action)")
+            #expect(outie.currentURL == Self.page1)
+            rig.workspace.exitDesignFocus(reason: "test")
+            #expect(outie.currentURL == Self.page2)
+
+            rig.workspace.focusPanel(figma.id)
+            #expect(rig.workspace.toggleDesignFocus())
+            #expect(rig.workspace.bonsplitController.pairZoomPanes?.second == figmaPane)
+            let heldClear = try #require(rig.clear(from: rig.terminalA))
+            #expect(heldClear.action == .heldDesignFocus, "answered \(heldClear.action)")
+            #expect(!rig.workspace.agentPaneIsCleared(outie.id))
+            rig.workspace.exitDesignFocus(reason: "test")
+            #expect(rig.workspace.agentPaneIsCleared(outie.id))
+        }
+    }
+
+    @Test("173 an https page the pair's outie navigates to stays in cmux: the default-browser recorder gets nothing")
+    func httpsNavigateOnTheOutieStaysInCmux() throws {
+        try withRig { rig in
+            let outie = try rig.browser(rig.show(from: rig.terminalA, Self.page1)?.surfaceID)
+            try enterOutiePair(rig, outie: outie)
+
+            let result = outie.navigate(to: Self.page3)
+
+            #expect(rig.externallyOpened.isEmpty, "the default browser was handed \(rig.externallyOpened)")
+            #expect(result != nil, "navigate returned nil, the page went elsewhere")
+            #expect(rig.workspace.isDesignFocusActive)
+        }
+    }
+
+    @Test("173 the same https page through the socket's browser.navigate stays in cmux")
+    func httpsSocketNavigateOnTheOutieStaysInCmux() async throws {
+        let rig = try Rig()
+        defer { rig.cleanup() }
+        let outie = try rig.browser(rig.show(from: rig.terminalA, Self.page1)?.surfaceID)
+        try enterOutiePair(rig, outie: outie)
+
+        let response = try await socketOnWorker("browser.navigate", [
+            "workspace_id": rig.workspace.id.uuidString,
+            "surface_id": outie.id.uuidString,
+            "url": Self.page3.absoluteString
+        ])
+
+        let result = response["result"] as? [String: Any]
+        #expect(rig.externallyOpened.isEmpty, "the default browser was handed \(rig.externallyOpened): \(response)")
+        #expect(result?["opened_externally"] as? Bool != true, "\(response)")
+        #expect(rig.workspace.isDesignFocusActive)
+    }
+
+    @Test("173 a held post is dropped once a newer show reaches the outie at once: leaving keeps the newer")
+    func aHeldShowIsDroppedByANewerShowThatShowedAtOnce() throws {
+        try withRig { rig in
+            let outie = try rig.browser(rig.show(from: rig.terminalA, Self.page1)?.surfaceID)
+            let outiePane = try rig.pane(of: outie.id)
+            let cover = try #require(rig.workspace.newBrowserSurface(
+                inPane: outiePane, url: URL(string: "https://example.net/"), focus: false,
+                allowsExternalBrowserFallback: false
+            ))
+            let coverTab = try #require(rig.workspace.surfaceIdFromPanelId(cover.id))
+            let outieTab = try #require(rig.workspace.surfaceIdFromPanelId(outie.id))
+            try enterOutiePair(rig, outie: outie)
+            let controller = rig.workspace.bonsplitController
+            controller.selectTab(coverTab)
+            try #require(controller.selectedTab(inPane: outiePane)?.id == coverTab)
+
+            let held = try #require(rig.show(from: rig.terminalA, Self.page2))
+            #expect(held.action == .heldDesignFocus, "covered, answered \(held.action)")
+
+            controller.selectTab(outieTab)
+            let newer = try #require(rig.show(from: rig.terminalA, Self.page3))
+            #expect(newer.action == .navigated, "uncovered, answered \(newer.action)")
+            #expect(rig.workspace.heldAgentPaneUpdates.isEmpty, "the older post is still held")
+
+            rig.workspace.exitDesignFocus(reason: "test")
+            #expect(outie.currentURL == Self.page3, "leaving showed \(String(describing: outie.currentURL))")
+        }
+    }
+
+    @Test("173 a held post is dropped once a clear reaches the outie at once: leaving keeps the cleared page")
+    func aHeldShowIsDroppedByAClearThatShowedAtOnce() throws {
+        try withRig { rig in
+            let outie = try rig.browser(rig.show(from: rig.terminalA, Self.page1)?.surfaceID)
+            let outiePane = try rig.pane(of: outie.id)
+            let cover = try #require(rig.workspace.newBrowserSurface(
+                inPane: outiePane, url: URL(string: "https://example.net/"), focus: false,
+                allowsExternalBrowserFallback: false
+            ))
+            let coverTab = try #require(rig.workspace.surfaceIdFromPanelId(cover.id))
+            let outieTab = try #require(rig.workspace.surfaceIdFromPanelId(outie.id))
+            try enterOutiePair(rig, outie: outie)
+            let controller = rig.workspace.bonsplitController
+            controller.selectTab(coverTab)
+
+            let held = try #require(rig.show(from: rig.terminalA, Self.page2))
+            #expect(held.action == .heldDesignFocus, "covered, answered \(held.action)")
+
+            controller.selectTab(outieTab)
+            let cleared = try #require(rig.clear(from: rig.terminalA))
+            #expect(cleared.action == .cleared, "uncovered, answered \(cleared.action)")
+            #expect(rig.workspace.heldAgentPaneUpdates.isEmpty, "the older post is still held")
+
+            rig.workspace.exitDesignFocus(reason: "test")
+            #expect(rig.workspace.agentPaneIsCleared(outie.id), "leaving showed \(String(describing: outie.currentURL))")
+            #expect(outie.currentURL != Self.page2)
+        }
+    }
+}

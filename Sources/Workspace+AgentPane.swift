@@ -291,16 +291,23 @@ extension Workspace {
         }
     }
 
-    // MARK: - Held while Design Focus is on
+    // MARK: - Held while Design Focus hides the Agent Pane
 
     /// Keeps `url` as the latest page for the terminal `owner`, to show when
-    /// Design Focus ends. In memory only; latest wins.
+    /// Design Focus ends. Used while the mode hides that terminal's Agent Pane (cmux-rbf #cm-126.12);
+    /// while it shows the pane, a post lands at once. In memory only; latest wins.
     func holdAgentPaneUpdate(owner: UUID, url: URL, agent: String? = nil) {
         heldAgentPaneUpdates[owner] = .show(url, agent: agent)
     }
 
-    /// Keeps a clear for the terminal `owner`, to apply when Design Focus ends; replaces any held
-    /// page and is replaced by a later one (cmux-rbf #cm-126.14).
+    /// cmux-rbf #cm-126.12: a post that showed at once retires whatever was held for the terminal, or leaving the mode would
+    /// put the older post back over it.
+    func dropHeldAgentPaneUpdate(owner: UUID) {
+        heldAgentPaneUpdates[owner] = nil
+    }
+
+    /// Keeps a clear for the terminal `owner`, to apply when Design Focus ends, while the mode hides its Agent Pane;
+    /// replaces any held page and is replaced by a later one (cmux-rbf #cm-126.14, #cm-126.12).
     func holdAgentPaneClear(owner: UUID) {
         heldAgentPaneUpdates[owner] = .clear
     }

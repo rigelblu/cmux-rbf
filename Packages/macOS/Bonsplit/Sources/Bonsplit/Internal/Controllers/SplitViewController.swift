@@ -67,6 +67,10 @@ final class SplitViewController {
     // cmux-rbf #cm-73.3: value snapshot for the hover row, never a host model reference.
     var pairFigmaPage: PairFigmaPage?
 
+    // cmux-rbf #cm-126.12: the hover row draws Figma's Preview / Editor switch and the board layout control. The host turns it off
+    // when the pair's second pane shows an Agent Pane.
+    var pairShowsDesignControls: Bool = true
+
     // cmux-rbf (#cm-73.32): value snapshot for the hover row motion button.
 
     // cmux-rbf #cm-73.2a

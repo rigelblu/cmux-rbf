@@ -2044,6 +2044,8 @@ final class BrowserPanel: Panel, ObservableObject {
     /// cmux-rbf #cm-73.45: the `stableSurfaceId` of the terminal that last opened or pointed this pane. Saved; never a runtime `id`.
     var ownerTerminalSurfaceId: UUID? { didSet { applyBrowserThemeModeIfNeeded() } } // cmux-rbf #cm-126.21: ownership arrives after the panel is made
     var ownedKind: BrowserOwnedKind? { didSet { applyBrowserThemeModeIfNeeded() } } // cmux-rbf #cm-126.3: independent of the page's address. #cm-126.21: re-applies the theme
+    /// cmux-rbf #cm-126.12: when Tom was last in this Figma page or Agent Pane (`systemUptime`), from his own click or key. Memory only; Design Focus's picker reads it.
+    var lastInAt: TimeInterval?
     /// cmux-rbf #cm-126.15: the slug of the agent that last posted to this Agent Pane. Saved with the pane, so the caption keeps the name
     /// Tom set for that agent after it exits, after Clear Agent State and across a restart.
     var ownerAgent: String?
@@ -6759,7 +6761,8 @@ final class BrowserPanel: Panel, ObservableObject {
                   let paneId = workspace.paneId(forPanelId: id) {
             let isPairPane = (workspace.bonsplitController.pairZoomPanes?.first == paneId || workspace.bonsplitController.pairZoomPanes?.second == paneId)
             let isSelected = (workspace.bonsplitController.selectedTab(inPane: paneId).flatMap { workspace.panelIdFromSurfaceId($0.id) } == id)
-            let target: DesignFocusRouting.Target = (isPairPane && isSelected) ? .pairTabNavigated : .hiddenTabNavigated
+            var target: DesignFocusRouting.Target = (isPairPane && isSelected) ? .pairTabNavigated : .hiddenTabNavigated
+            if AgentPaneMark.isAgentPaneKind(owner: ownerTerminalSurfaceId, kind: ownedKind) { target = .agentPaneNavigated } // cmux-rbf #cm-126.12
             let outcome = DesignFocusRouting.decide(
                 url: url,
                 showsAddressBar: isOmnibarVisible,

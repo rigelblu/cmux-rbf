@@ -570,12 +570,17 @@ cmux also posts a notification when a workspace's status first reaches done, and
 Settings > Keyboard Shortcuts. The command palette labels it **Figma: Switch
 Preview and Editor**. It switches the Design Focus pair’s Figma pane, or the
 focused Figma pane, or the visible Figma pane used last. With no visible Figma
-pane it does nothing. Both pages stay loaded when switching. An agent pointing at
+pane it does nothing, and it does nothing while Design Focus shows an Agent Pane
+as the pair's second side. Both pages stay loaded when switching. An agent pointing at
 a node shows Preview and releases the held Editor; the next switch opens Editor
 on that node. A fit preserves both pages and the showing side. A restart restores
 the showing side and both page addresses when the pane holds both. The other page
 loads on the first switch; Figma's zoom is not saved. This shortcut targets workspace panes;
 Dock Figma tabs are outside its targets in this version.
+
+Design Focus shows a terminal and one other pane: a Figma pane, or the agent's Agent
+Pane. When the agent has both, it shows the one used last. While it shows the Agent
+Pane, the agent's posts appear there at once.
 
 Back and Forward follow one history across a Figma pane's two pages, however they
 are reached: `browserBack` and `browserForward` (default `cmd+[` and `cmd+]`), a
@@ -605,7 +610,8 @@ Both cells are disabled until the player draws. ▶ plays without reloading; ❚
 ▶ resumes from that point. ■ shows the still read view with Figma's zoom. ▶ there
 loads the player again. The pill shows on marked frames and whenever the player
 shows, including an unmarked frame played from the palette. Design Focus's hover
-row has no motion button. FigJam boards, slide decks and Editor have no pill.
+row has no motion button. When the pair's second side is an Agent Pane, the row also
+leaves out the Preview / Editor switch and the board layout control. FigJam boards, slide decks and Editor have no pill.
 
 The palette offers Figma: Play Motion / Figma: Pause Motion and Figma: Show Still.
 Show Still is hidden in the still view; both entries are disabled while loading.

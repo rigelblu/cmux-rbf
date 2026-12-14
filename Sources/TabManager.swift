@@ -475,12 +475,13 @@ class TabManager: ObservableObject {
             if !shouldRecordFocusHistory {
                 focusHistoryNavigation.markSuppressedSelectionSideEffectGeneration(generation)
             }
+            let queuedBySocketCommand = TerminalController.shouldSuppressSocketCommandActivation() // cmux-rbf #cm-126.12: read now; the block below runs after the command
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 let suppressFocusHistory = self.focusHistoryNavigation.consumeSuppressedSelectionSideEffectGeneration(generation)
                 guard self.selectionSideEffectsGeneration == generation else { return }
                 let applySelectionSideEffects = {
-                    self.focusSelectedTabPanel()
+                    Workspace.runFocus(queuedBySocketCommand: queuedBySocketCommand) { self.focusSelectedTabPanel() } // cmux-rbf #cm-126.12
                     self.updateWindowTitleForSelectedTab()
                     if let selectedTabId = self.selectedTabId {
                         self.dismissFocusedPanelNotificationIfActive(

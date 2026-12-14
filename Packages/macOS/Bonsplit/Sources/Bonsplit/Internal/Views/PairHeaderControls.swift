@@ -77,6 +77,8 @@ struct PairHeaderControlsView: View {
     let figmaPage: PairFigmaPage?
     let liveFigmaPage: () -> PairFigmaPage?
     let onChooseFigmaPage: (PairFigmaPage) -> Void
+    /// cmux-rbf #cm-126.12: false when the pair's second pane shows an Agent Pane, which has no Preview / Editor and no boards.
+    let showsDesignControls: Bool
 
     init(orientation: SplitOrientation, appearance: BonsplitConfiguration.Appearance,
          tooltips: BonsplitConfiguration.SplitButtonTooltips, barHeight: CGFloat, iconScale: CGFloat,
@@ -89,7 +91,8 @@ struct PairHeaderControlsView: View {
          onEqualize: @escaping () -> Void, onExit: @escaping () -> Void,
          figmaPage: PairFigmaPage? = nil, // cmux-rbf #cm-73.3
          liveFigmaPage: @escaping () -> PairFigmaPage? = { nil },
-         onChooseFigmaPage: @escaping (PairFigmaPage) -> Void = { _ in }) {
+         onChooseFigmaPage: @escaping (PairFigmaPage) -> Void = { _ in },
+         showsDesignControls: Bool = true) { // cmux-rbf #cm-126.12
         self.orientation = orientation
         self.appearance = appearance
         self.tooltips = tooltips
@@ -106,17 +109,20 @@ struct PairHeaderControlsView: View {
         self.figmaPage = figmaPage
         self.liveFigmaPage = liveFigmaPage
         self.onChooseFigmaPage = onChooseFigmaPage
+        self.showsDesignControls = showsDesignControls
     }
 
     var body: some View {
         HStack(spacing: PairHeaderControls.segmentedSpacing) {
             // cmux-rbf (#cm-73.37): playback is on the canvas, not this row.
             // cmux-rbf #cm-73.3: only this Design Focus hover row gets the clickable switch.
-            PairFigmaPageSegmentedControl(
-                selected: figmaPage, tooltips: tooltips, symbolPointSize: 12 * iconScale,
-                liveSelected: liveFigmaPage, onChoose: onChooseFigmaPage
-            )
-            .frame(width: PairHeaderControls.segmentedSize.width, height: PairHeaderControls.segmentedSize.height)
+            if showsDesignControls { // cmux-rbf #cm-126.12
+                PairFigmaPageSegmentedControl(
+                    selected: figmaPage, tooltips: tooltips, symbolPointSize: 12 * iconScale,
+                    liveSelected: liveFigmaPage, onChoose: onChooseFigmaPage
+                )
+                .frame(width: PairHeaderControls.segmentedSize.width, height: PairHeaderControls.segmentedSize.height)
+            }
 
             PairArrangementSegmentedControl(
                 selected: orientation,
@@ -131,11 +137,13 @@ struct PairHeaderControlsView: View {
                 height: PairHeaderControls.segmentedSize.height
             )
 
-            PairBoardSegmentedControl(
-                state: boardState, tooltips: tooltips, symbolPointSize: 12 * iconScale,
-                liveState: liveBoardState, onLayoutBoards: onLayoutBoards, onTogglePin: onTogglePin
-            )
-            .frame(width: 81, height: PairHeaderControls.segmentedSize.height)
+            if showsDesignControls { // cmux-rbf #cm-126.12
+                PairBoardSegmentedControl(
+                    state: boardState, tooltips: tooltips, symbolPointSize: 12 * iconScale,
+                    liveState: liveBoardState, onLayoutBoards: onLayoutBoards, onTogglePin: onTogglePin
+                )
+                .frame(width: 81, height: PairHeaderControls.segmentedSize.height)
+            }
 
             Button(action: onEqualize) {
                 Image(systemName: PairHeaderControls.equalizeSymbolName(for: orientation))

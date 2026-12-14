@@ -511,3 +511,109 @@ struct DesignFocusRoutingTests {
         #expect(o3 == .asToday)
     }
 }
+
+// cmux-rbf #cm-126.12: the second side can be an Agent Pane. Only two rows read it.
+extension DesignFocusRoutingTests {
+
+    private var everyAddress: [URL?] {
+        [figmaURL, figmaWithNodeURL, readViewURL, httpURL, aboutBlankURL, nil, diffViewerURL, localHTMLURL]
+    }
+
+    private var everyTarget: [DesignFocusRouting.Target] {
+        [.newTab, .newSplit, .movedIntoPairPane, .pairTabNavigated, .hiddenTabNavigated, .agentPaneNavigated]
+    }
+
+    private var everyAsker: [DesignFocusRouting.Asker] { [.user, .agent, .page] }
+
+    private func outcome(
+        _ url: URL?, _ target: DesignFocusRouting.Target, _ asker: DesignFocusRouting.Asker,
+        wantsFocus: Bool, _ side: DesignFocusRouting.SecondSide? = nil
+    ) -> DesignFocusRouting.Outcome {
+        if let side {
+            return DesignFocusRouting.decide(
+                url: url, showsAddressBar: false, target: target, asker: asker,
+                wantsFocus: wantsFocus, wrapper: wrapper, secondSide: side
+            )
+        }
+        return DesignFocusRouting.decide(
+            url: url, showsAddressBar: false, target: target, asker: asker, wantsFocus: wantsFocus, wrapper: wrapper
+        )
+    }
+
+    @Test("secondSide Figma: every row answers what it answers with no second side given")
+    func figmaSecondSideIsToday() {
+        for url in everyAddress {
+            for target in everyTarget {
+                for asker in everyAsker {
+                    for wantsFocus in [false, true] {
+                        #expect(
+                            outcome(url, target, asker, wantsFocus: wantsFocus, .figma) == outcome(url, target, asker, wantsFocus: wantsFocus),
+                            "\(String(describing: url)) \(target) \(asker) focus=\(wantsFocus)"
+                        )
+                    }
+                }
+            }
+        }
+        // Today's Figma rows, pinned.
+        #expect(outcome(figmaURL, .newTab, .user, wantsFocus: false, .figma) == .intoFigmaSide(selectKeyboard: true))
+        #expect(outcome(figmaURL, .newSplit, .agent, wantsFocus: false, .figma) == .intoFigmaSide(selectKeyboard: false))
+    }
+
+    @Test("secondSide Agent Pane: a Figma page Tom opens ends the mode, as a tab or a split")
+    func agentPaneSecondSideTomsFigmaPageEndsTheMode() {
+        for url in [figmaURL, figmaWithNodeURL, readViewURL] {
+            #expect(outcome(url, .newTab, .user, wantsFocus: true, .agentPane) == .endModeThenAsToday)
+            #expect(outcome(url, .newSplit, .user, wantsFocus: true, .agentPane) == .endModeThenAsToday)
+            #expect(outcome(url, .newTab, .user, wantsFocus: false, .agentPane) == .endModeThenAsToday)
+        }
+    }
+
+    @Test("secondSide Agent Pane: a Figma page an agent opens lands out of sight, a split or a tab behind")
+    func agentPaneSecondSideAgentsFigmaPageIsOutOfSight() {
+        for url in [figmaURL, figmaWithNodeURL, readViewURL] {
+            #expect(outcome(url, .newSplit, .agent, wantsFocus: false, .agentPane) == .madeOutOfSight)
+            #expect(outcome(url, .newTab, .agent, wantsFocus: false, .agentPane) == .behind)
+            // An agent that asks for focus still ends the mode.
+            #expect(outcome(url, .newSplit, .agent, wantsFocus: true, .agentPane) == .endModeThenAsToday)
+        }
+    }
+
+    @Test("secondSide Agent Pane: every other row answers as it does for a Figma second side")
+    func agentPaneSecondSideOtherRowsAreToday() {
+        let figmaAddresses: Set<URL?> = [figmaURL, figmaWithNodeURL, readViewURL]
+        for url in everyAddress {
+            for target in everyTarget {
+                for asker in everyAsker {
+                    for wantsFocus in [false, true] {
+                        let isTheTwoRows = figmaAddresses.contains(url) && (target == .newTab || target == .newSplit)
+                            && target != .agentPaneNavigated
+                        if isTheTwoRows { continue }
+                        #expect(
+                            outcome(url, target, asker, wantsFocus: wantsFocus, .agentPane) == outcome(url, target, asker, wantsFocus: wantsFocus, .figma),
+                            "\(String(describing: url)) \(target) \(asker) focus=\(wantsFocus)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("agentPaneNavigated: every address stays in cmux, whoever asks, for both second sides; an agent that asks for focus ends the mode")
+    func agentPaneNavigatedAlwaysAsToday() {
+        for url in everyAddress {
+            for asker in everyAsker {
+                for wantsFocus in [false, true] {
+                    for side in [DesignFocusRouting.SecondSide.figma, .agentPane] {
+                        let expected: DesignFocusRouting.Outcome = (asker == .agent && wantsFocus) ? .endModeThenAsToday : .asToday
+                        #expect(
+                            outcome(url, .agentPaneNavigated, asker, wantsFocus: wantsFocus, side) == expected,
+                            "\(String(describing: url)) \(asker) focus=\(wantsFocus) \(side)"
+                        )
+                    }
+                }
+            }
+        }
+        // The same https address on a plain pair tab still goes to the default browser.
+        #expect(outcome(httpURL, .pairTabNavigated, .user, wantsFocus: false) == .externalBrowser)
+    }
+}

@@ -167,6 +167,46 @@ struct FigmaBoardLayoutWorkspaceTests {
         func cleanup() { w.teardownAllPanels(); try? FileManager.default.removeItem(at: home) }
     }
 
+    // cmux-rbf #cm-126.12 (Scenario 172): the flip on an Agent Pane pair turns it and asks the agent nothing; the same flip on
+    // the Figma pane with the board asks once (the control).
+    @Test func flipOnAnAgentPanePairAsksNoAgentButOnTheBoardPairAsksOnce() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let controller = f.w.bonsplitController
+        let terminalPane = try #require(f.w.paneId(forPanelId: f.terminal))
+        let figmaPane = try #require(f.w.paneId(forPanelId: f.browser.id))
+        try #require(f.browser.figmaBoardLayoutBinding != nil)
+        // The fixture starts with its board pair on, and an https page opened while the mode is on goes to the default browser.
+        try #require(f.w.isDesignFocusActive)
+        #expect(f.w.toggleDesignFocus())
+        try #require(!f.w.isDesignFocusActive)
+        let terminalPanel = try #require(f.w.terminalPanel(for: f.terminal))
+        terminalPanel.adoptStableSurfaceId(UUID())
+        let outie = try #require(f.w.openAgentPane(
+            beside: f.terminal, url: URL(string: "https://127.0.0.1:9/outie")!, owner: terminalPanel.stableSurfaceId))
+        let outiePane = try #require(f.w.paneId(forPanelId: outie.id))
+
+        f.w.focusPanel(outie.id)
+        try #require(f.w.toggleDesignFocus())
+        try #require(controller.pairZoomPanes?.first == terminalPane)
+        try #require(controller.pairZoomPanes?.second == outiePane)
+        f.w.updateDesignFocusOrientationIfNeeded(areaSize: CGSize(width: 1800, height: 1000))
+        let before = try #require(controller.pairZoomOrientation)
+        #expect(f.flip())
+        #expect(controller.pairZoomOrientation != before, "the pair did not turn")
+        #expect(f.sent.isEmpty, "the flip on the Agent Pane pair asked an agent")
+
+        #expect(f.w.toggleDesignFocus())
+        try #require(!f.w.isDesignFocusActive)
+        f.w.focusPanel(f.browser.id)
+        try #require(f.w.toggleDesignFocus())
+        try #require(controller.pairZoomPanes?.first == terminalPane)
+        try #require(controller.pairZoomPanes?.second == figmaPane)
+        f.w.updateDesignFocusOrientationIfNeeded(areaSize: CGSize(width: 1800, height: 1000))
+        #expect(f.flip())
+        #expect(f.sent.count == 1, "the control: the flip on the Figma pane with the board asks the agent once")
+        #expect(f.sent.first?.0 == f.terminal)
+    }
+
     @Test func flipDeliversOnceAndRemembersOnlySuccess() throws {
         for kind in ["claude", "codex"] {
             let f = try Fixture(kind: kind); defer { f.cleanup() }
