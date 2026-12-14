@@ -1060,6 +1060,12 @@ public final class BonsplitController {
         delegate?.splitTabBarDidRequestExitPair(self)
     }
 
+    /// cmux-rbf #cm-152: asks the host to open the page the pair shows in the default browser.
+    public func requestPairOpenInBrowser() {
+        guard internalController.isPairZoomed else { return }
+        delegate?.splitTabBarDidRequestOpenPairPageInBrowser(self)
+    }
+
     /// Reads the host's current target eligibility without subscribing to live agent state.
     public func pairBoardControlState() -> PairBoardControlState? {
         delegate?.pairBoardControlState(for: self)

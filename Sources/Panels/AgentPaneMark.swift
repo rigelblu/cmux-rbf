@@ -1,8 +1,9 @@
+import AppKit
 import Foundation
 
 // cmux-rbf #cm-126.3: the Agent Pane, a browser pane one agent's terminal owns.
 
-/// The Agent Pane's rules, all over plain values so each tests without the app.
+/// The Agent Pane's rules, over plain values so each tests without the app. Only `openLocalPageInBrowser` asks macOS.
 ///
 /// An Agent Pane is a browser pane with an owner (the terminal's
 /// `stableSurfaceId`, `cm-73.45`'s field) and the kind ``BrowserOwnedKind/agentPane``.
@@ -30,6 +31,30 @@ enum AgentPaneMark {
     /// an owner has no kind, so it is never one.
     static func isAgentPaneKind(owner: UUID?, kind: BrowserOwnedKind?) -> Bool {
         owner != nil && kind == .agentPane
+    }
+
+    /// cmux-rbf #cm-152: whether an Agent Pane's local page may leave cmux for the default browser: a `file` address
+    /// ending `.html` or `.htm`. What opens it is `openLocalPageInBrowser`, which names the browser.
+    static func localPageMayLeave(_ url: URL, isAgentPane: Bool) -> Bool {
+        isAgentPane
+            && url.scheme?.lowercased() == "file"
+            && ["html", "htm"].contains(url.pathExtension.lowercased())
+    }
+
+    /// cmux-rbf #cm-152: opens `file` in `app`. A seam so a test never launches an app.
+    @MainActor static var openFileInApp: (_ file: URL, _ app: URL) -> Void = { file, app in
+        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// cmux-rbf #cm-152: opens a local page in the browser macOS uses for `https`, by name. Opening the file alone would use
+    /// the app the file asks for (a link, an alias or an "open with" setting can name Terminal), which can run it.
+    /// False when the file is gone or there is no browser.
+    @MainActor static func openLocalPageInBrowser(_ url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let web = URL(string: "https://example.com"),
+              let browser = NSWorkspace.shared.urlForApplication(toOpen: web) else { return false }
+        openFileInApp(url, browser)
+        return true
     }
 
     // cmux-rbf #cm-126.21

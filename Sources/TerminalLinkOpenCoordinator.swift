@@ -10,7 +10,10 @@ struct DefaultBrowserOpenAction {
     private let openURL: @MainActor @Sendable (URL) -> Bool
 
     init(
-        openURL: @escaping @MainActor @Sendable (URL) -> Bool = { NSWorkspace.shared.open($0) }
+        // cmux-rbf #cm-152: a file opens in the browser by name; macOS would otherwise use the app the file asks for, which can run it.
+        openURL: @escaping @MainActor @Sendable (URL) -> Bool = {
+            $0.isFileURL ? AgentPaneMark.openLocalPageInBrowser($0) : NSWorkspace.shared.open($0)
+        }
     ) {
         self.openURL = openURL
     }

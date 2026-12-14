@@ -5193,6 +5193,7 @@
 		A4E21ABC0E5479A500943DEA /* UnreadQueueMarkPlaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */; };
 		0FBE6F3E88B4E3F04A537C83 /* ReplyInlineShiftJoinTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C33508ED24E30EDD14A49C66 /* ReplyInlineShiftJoinTests.swift */; };
 		5FEED06C407D1CF9D8EEA835 /* AgentPaneRecordBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BF0A6793F92D7BFF6DE8D1C /* AgentPaneRecordBridgeTests.swift */; };
+		883A9F35A7BBA865517AF495 /* DesignFocusOpenInBrowserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D984DEBBCF3CB07153383E /* DesignFocusOpenInBrowserTests.swift */; };
 
 
 
@@ -10260,6 +10261,7 @@
 		A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UnreadQueueMarkPlaceTests.swift"; sourceTree = "<group>"; };
 		C33508ED24E30EDD14A49C66 /* ReplyInlineShiftJoinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReplyInlineShiftJoinTests.swift"; sourceTree = "<group>"; };
 		1BF0A6793F92D7BFF6DE8D1C /* AgentPaneRecordBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentPaneRecordBridgeTests.swift"; sourceTree = "<group>"; };
+		35D984DEBBCF3CB07153383E /* DesignFocusOpenInBrowserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DesignFocusOpenInBrowserTests.swift"; sourceTree = "<group>"; };
 
 
 
@@ -15551,6 +15553,7 @@
 				A43C907B0BAA4F399E580EAA /* UnreadQueueMarkPlaceTests.swift */,
 				C33508ED24E30EDD14A49C66 /* ReplyInlineShiftJoinTests.swift */,
 				1BF0A6793F92D7BFF6DE8D1C /* AgentPaneRecordBridgeTests.swift */,
+				35D984DEBBCF3CB07153383E /* DesignFocusOpenInBrowserTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -20400,6 +20403,7 @@
 				C0DE75890000000000000003 /* DeflatedAssetTestSupport.swift in Sources */,
 				BC03B626F23E841498B2020A /* DelayedNewMachineSheetPresenter.swift in Sources */,
 				B12715000000000000000003 /* DelayedPastePreparationTermination.swift in Sources */,
+				883A9F35A7BBA865517AF495 /* DesignFocusOpenInBrowserTests.swift in Sources */,
 				80732A000000000000000004 /* DesignFocusPairTests.swift in Sources */,
 				80732A000000000000000006 /* DesignFocusRoutingTests.swift in Sources */,
 				80732A000000000000000008 /* DesignFocusShortcutTests.swift in Sources */,

@@ -1,23 +1,23 @@
-// cmux-rbf #cm-73.16
+// cmux-rbf #cm-73.16, #cm-152
 import AppKit
 import SwiftUI
 
-/// The pair header's native exit button, whose host owns leaving the mode.
-struct PairHeaderExitButton: NSViewRepresentable {
+/// A native icon button for the pair header's hover row.
+struct PairHeaderIconButton: NSViewRepresentable {
+    let symbolName: String
+    let identifier: String
     let tooltip: String
     let appearance: BonsplitConfiguration.Appearance
     let iconScale: CGFloat
-    let onExit: () -> Void
+    let onPress: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onExit: onExit) }
+    func makeCoordinator() -> Coordinator { Coordinator(onPress: onPress) }
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton()
         button.isBordered = false
         button.imagePosition = .imageOnly
         button.setButtonType(.momentaryChange)
-        button.identifier = NSUserInterfaceItemIdentifier("paneTabBarControl.pairExit")
-        button.setAccessibilityIdentifier("paneTabBarControl.pairExit")
         button.target = context.coordinator
         button.action = #selector(Coordinator.press)
         apply(to: button)
@@ -25,12 +25,14 @@ struct PairHeaderExitButton: NSViewRepresentable {
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
-        context.coordinator.onExit = onExit
+        context.coordinator.onPress = onPress
         apply(to: button)
     }
 
     private func apply(to button: NSButton) {
-        button.image = NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left", accessibilityDescription: tooltip)?
+        button.identifier = NSUserInterfaceItemIdentifier(identifier)
+        button.setAccessibilityIdentifier(identifier)
+        button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12 * iconScale, weight: .regular))
         button.contentTintColor = TabBarColors.nsColorSplitActionIcon(for: appearance, isPressed: false)
         button.toolTip = tooltip
@@ -38,8 +40,8 @@ struct PairHeaderExitButton: NSViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject {
-        var onExit: () -> Void
-        init(onExit: @escaping () -> Void) { self.onExit = onExit }
-        @objc func press() { onExit() }
+        var onPress: () -> Void
+        init(onPress: @escaping () -> Void) { self.onPress = onPress }
+        @objc func press() { onPress() }
     }
 }

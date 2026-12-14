@@ -1484,7 +1484,12 @@ struct TabBarView: View {
                     guard splitViewController.isInteractive else { return }
                     controller.requestFigmaPage(page)
                 },
-                showsDesignControls: splitViewController.pairShowsDesignControls // cmux-rbf #cm-126.12
+                showsDesignControls: splitViewController.pairShowsDesignControls, // cmux-rbf #cm-126.12
+                // cmux-rbf #cm-152
+                onOpenInBrowser: {
+                    guard splitViewController.isInteractive else { return }
+                    controller.requestPairOpenInBrowser()
+                }
             )
         }
     }

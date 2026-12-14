@@ -58,7 +58,7 @@ enum PairHeaderControls {
 
 }
 
-/// cmux-rbf #cm-73.16: arrangement, 50/50 and exit, drawn at the right of the hovered header.
+/// cmux-rbf #cm-73.16: arrangement, 50/50 and exit (and #cm-152's open in browser), drawn at the right of the hovered header.
 struct PairHeaderControlsView: View {
     let orientation: SplitOrientation
     let appearance: BonsplitConfiguration.Appearance
@@ -73,6 +73,8 @@ struct PairHeaderControlsView: View {
     let onChoose: (SplitOrientation) -> Void
     let onEqualize: () -> Void
     let onExit: () -> Void // cmux-rbf #cm-73.16
+    /// cmux-rbf #cm-152: nil draws no open-in-browser button.
+    let onOpenInBrowser: (() -> Void)?
     // cmux-rbf #cm-73.3
     let figmaPage: PairFigmaPage?
     let liveFigmaPage: () -> PairFigmaPage?
@@ -92,7 +94,8 @@ struct PairHeaderControlsView: View {
          figmaPage: PairFigmaPage? = nil, // cmux-rbf #cm-73.3
          liveFigmaPage: @escaping () -> PairFigmaPage? = { nil },
          onChooseFigmaPage: @escaping (PairFigmaPage) -> Void = { _ in },
-         showsDesignControls: Bool = true) { // cmux-rbf #cm-126.12
+         showsDesignControls: Bool = true, // cmux-rbf #cm-126.12
+         onOpenInBrowser: (() -> Void)? = nil) { // cmux-rbf #cm-152
         self.orientation = orientation
         self.appearance = appearance
         self.tooltips = tooltips
@@ -110,10 +113,21 @@ struct PairHeaderControlsView: View {
         self.liveFigmaPage = liveFigmaPage
         self.onChooseFigmaPage = onChooseFigmaPage
         self.showsDesignControls = showsDesignControls
+        self.onOpenInBrowser = onOpenInBrowser
     }
 
     var body: some View {
         HStack(spacing: PairHeaderControls.segmentedSpacing) {
+            // cmux-rbf #cm-152: first, so every control already in the row keeps its distance from the right edge.
+            if let onOpenInBrowser {
+                PairHeaderIconButton(
+                    symbolName: "arrow.up.right.square", identifier: "paneTabBarControl.pairOpenInBrowser",
+                    tooltip: tooltips.pairOpenInBrowser, appearance: appearance, iconScale: iconScale,
+                    onPress: onOpenInBrowser
+                )
+                .frame(width: PairHeaderControls.glyphButtonWidth, height: barHeight)
+            }
+
             // cmux-rbf (#cm-73.37): playback is on the canvas, not this row.
             // cmux-rbf #cm-73.3: only this Design Focus hover row gets the clickable switch.
             if showsDesignControls { // cmux-rbf #cm-126.12
@@ -157,7 +171,10 @@ struct PairHeaderControlsView: View {
             .accessibilityIdentifier("paneTabBarControl.pairEqualize")
 
             // cmux-rbf #cm-73.16: native control permits the same runtime press test as the segmented control.
-            PairHeaderExitButton(tooltip: tooltips.pairExit, appearance: appearance, iconScale: iconScale, onExit: onExit)
+            PairHeaderIconButton(
+                symbolName: "arrow.down.right.and.arrow.up.left", identifier: "paneTabBarControl.pairExit",
+                tooltip: tooltips.pairExit, appearance: appearance, iconScale: iconScale, onPress: onExit
+            )
                 .frame(width: PairHeaderControls.glyphButtonWidth, height: barHeight)
         }
         .padding(.trailing, PairHeaderControls.buttonTrailingPadding)

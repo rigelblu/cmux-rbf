@@ -94,6 +94,9 @@ public protocol BonsplitDelegate: AnyObject {
     /// cmux-rbf #cm-73.16: the pair header's exit control was pressed.
     func splitTabBarDidRequestExitPair(_ controller: BonsplitController)
 
+    /// cmux-rbf #cm-152: the pair header's open-in-browser control was pressed.
+    func splitTabBarDidRequestOpenPairPageInBrowser(_ controller: BonsplitController)
+
     /// Called when the user triggers an action from a tab's context menu.
     func splitTabBar(_ controller: BonsplitController, didRequestTabContextAction action: TabContextAction, for tab: Tab, inPane pane: PaneID)
 
@@ -155,6 +158,7 @@ public extension BonsplitDelegate {
     func splitTabBarDidTogglePin(_ controller: BonsplitController) {}
     func splitTabBarDidRequestEqualizePair(_ controller: BonsplitController) {} // cmux-rbf #cm-73.2a
     func splitTabBarDidRequestExitPair(_ controller: BonsplitController) {} // cmux-rbf #cm-73.16
+    func splitTabBarDidRequestOpenPairPageInBrowser(_ controller: BonsplitController) {} // cmux-rbf #cm-152
     func splitTabBar(_ controller: BonsplitController, didRequestTabContextAction action: TabContextAction, for tab: Tab, inPane pane: PaneID) {}
     func splitTabBar(_ controller: BonsplitController, didRequestTabMoveToDestination destinationId: String, for tab: Tab, inPane pane: PaneID) {}
     func splitTabBar(_ controller: BonsplitController, didDoubleClickDivider splitId: UUID) -> Bool { false }

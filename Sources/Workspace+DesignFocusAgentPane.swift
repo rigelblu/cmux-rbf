@@ -20,6 +20,18 @@ extension Workspace {
         return .agentPane
     }
 
+    // cmux-rbf #cm-152
+    /// Opens the page the pair's second pane shows in the default browser, as the palette's "Open Current Page in Default Browser" does.
+    /// False when there is nothing to open, or the open failed (the panel has already shown its alert).
+    @discardableResult
+    func openDesignFocusPageInDefaultBrowser() -> Bool {
+        guard isDesignFocusActive,
+              let second = bonsplitController.pairZoomPanes?.second,
+              let tab = bonsplitController.selectedTab(inPane: second),
+              let browser = panelIdFromSurfaceId(tab.id).flatMap({ panels[$0] as? BrowserPanel }) else { return false }
+        return browser.openCurrentPageInDefaultBrowser(defaultBrowserOpenAction: Workspace.designFocusExternalOpen)
+    }
+
     // cmux-rbf #cm-126.12
     /// Whether the mode is on and `panelID` is the selected tab of the pair's second pane: the pane on screen beside the terminal.
     func designFocusShows(_ panelID: UUID?) -> Bool {

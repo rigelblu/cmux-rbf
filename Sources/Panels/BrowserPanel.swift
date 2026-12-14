@@ -9714,6 +9714,10 @@ extension BrowserPanel {
         if FigmaPaneURL.isWrapperPage(url, wrapper: figmaPage) {
             return FigmaPaneURL.browserLink(fromPaneURL: url, wrapper: figmaPage)
         }
+        // cmux-rbf #cm-152: an Agent Pane's own post may leave; any other local page stays refused.
+        if AgentPaneMark.localPageMayLeave(url, isAgentPane: AgentPaneMark.isAgentPaneKind(owner: ownerTerminalSurfaceId, kind: ownedKind)) {
+            return url
+        }
         guard let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               BrowserInsecureHTTPSettings.normalizeHost(url.host ?? "") != nil,
