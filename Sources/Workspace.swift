@@ -4103,6 +4103,8 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
             pairExit: KeyboardShortcutSettings.Action.toggleDesignFocus.tooltip(
                 String(localized: "workspace.tooltip.pairExit", defaultValue: "Exit Design Focus")
             ),
+            // cmux-rbf #cm-152
+            pairOpenInBrowser: String(localized: "browser.openInDefaultBrowser", defaultValue: "Open in Default Browser"),
             // cmux-rbf #cm-73.3
             figmaPreview: String(localized: "figma.page.preview", defaultValue: "Preview"),
             figmaEditor: String(localized: "figma.page.editor", defaultValue: "Editor"),
@@ -16991,6 +16993,11 @@ extension Workspace: BonsplitDelegate {
     func splitTabBarDidRequestExitPair(_ controller: BonsplitController) {
         guard isDesignFocusActive else { return }
         _ = toggleDesignFocus()
+    }
+
+    // cmux-rbf #cm-152
+    func splitTabBarDidRequestOpenPairPageInBrowser(_ controller: BonsplitController) {
+        if !openDesignFocusPageInDefaultBrowser() { NSSound.beep() }
     }
 
     func splitTabBarDidRequestEqualizePair(_ controller: BonsplitController) {

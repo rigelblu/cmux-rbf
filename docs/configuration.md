@@ -580,7 +580,9 @@ Dock Figma tabs are outside its targets in this version.
 
 Design Focus shows a terminal and one other pane: a Figma pane, or the agent's Agent
 Pane. When the agent has both, it shows the one used last. While it shows the Agent
-Pane, the agent's posts appear there at once.
+Pane, the agent's posts appear there at once. The first button in its hover row, *Open in
+Default Browser*, opens the page beside the terminal, a Figma page or the agent's post, in your
+default browser. cmux stays as it is, and the browser keeps that page when the pane moves on.
 
 Back and Forward follow one history across a Figma pane's two pages, however they
 are reached: `browserBack` and `browserForward` (default `cmd+[` and `cmd+]`), a
