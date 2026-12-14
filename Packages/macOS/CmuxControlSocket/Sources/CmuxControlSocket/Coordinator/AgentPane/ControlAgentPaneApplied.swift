@@ -10,7 +10,7 @@ public struct ControlAgentPaneApplied: Sendable, Equatable {
         case opened
         /// An existing owned surface was navigated.
         case navigated
-        /// The page waits until Design Focus ends.
+        /// The page waits until Design Focus ends, because the mode hides the Agent Pane (cmux-rbf #cm-126.12).
         case heldDesignFocus = "held-design-focus"
         /// The pane now shows its cleared page (cmux-rbf #cm-126.14).
         case cleared

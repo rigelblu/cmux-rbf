@@ -10,13 +10,13 @@ public struct ControlAgentPanePlan: Sendable, Equatable {
         case open
         /// Navigate an existing owned browser surface; count any additional panes.
         case navigate(panelID: UUID, others: Int)
-        /// Hold the latest page during Design Focus, naming an existing pane if any.
+        /// Hold the latest page while Design Focus hides the Agent Pane, naming an existing pane if any (cmux-rbf #cm-126.12).
         case hold(panelID: UUID?, others: Int)
         /// Show the cleared page in this existing owned pane (cmux-rbf #cm-126.14).
         case clear(panelID: UUID, others: Int)
         /// The pane is already cleared: change nothing (cmux-rbf #cm-126.14).
         case alreadyCleared(panelID: UUID, others: Int)
-        /// Hold a clear until Design Focus ends, replacing any held page; the pane is `nil` when only a held page exists
+        /// Hold a clear until Design Focus ends, while it hides the Agent Pane, replacing any held page (cmux-rbf #cm-126.12); the pane is `nil` when only a held page exists
         /// and no pane is open yet (cmux-rbf #cm-126.14).
         case holdClear(panelID: UUID?, others: Int)
     }

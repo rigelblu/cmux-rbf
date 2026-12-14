@@ -27,9 +27,10 @@ extension CMUXCLI {
           The Agent Pane's caption is the name agentPane.names in cmux.json gives this agent, else Agent Pane.
           The agent is read from $CMUX_AGENT_LAUNCH_KIND, which cmux's wrappers set.
           Prints: OK surface=<ref> pane=<ref> workspace=<ref> action=opened|navigated|held-design-focus
-          While Design Focus is on, the update is held (action=held-design-focus, exit 0)
-          and the Agent Pane shows it when the mode ends: send one `cmux notify` with the
-          update's "But:" line.
+          While Design Focus shows something other than this agent's Agent Pane, the update is held
+          (action=held-design-focus, exit 0) and the pane shows it when the mode ends: send
+          one `cmux notify` with the update's "But:" line. While Design Focus shows that
+          Agent Pane beside the terminal, the update appears at once (action=navigated).
 
         clear
           Shows that nothing is waiting on the person: the terminal's Agent Pane changes to
@@ -39,8 +40,9 @@ extension CMUXCLI {
           --surface  as for show.
           Prints: OK surface=<ref> pane=<ref> workspace=<ref> action=cleared|already-cleared|held-design-focus
           A pane that is already cleared is left as it is (action=already-cleared, exit 0).
-          While Design Focus is on, the clear is held (action=held-design-focus, exit 0) and
-          applies when the mode ends; a pane closed meanwhile is left closed.
+          While Design Focus shows something other than the Agent Pane, the clear is held (action=held-design-focus,
+          exit 0) and applies when the mode ends; a pane closed meanwhile is left closed. While
+          Design Focus shows it, the clear applies at once.
 
         list
           Every Agent Pane: <surface> pane=<pane> workspace=<ws> owner=<terminal|none> url=<url>

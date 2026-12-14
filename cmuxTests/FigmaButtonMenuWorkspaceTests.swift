@@ -192,6 +192,51 @@ import Testing
         try select("Enter Design Focus", in: menu)
         #expect(w.isDesignFocusActive)
     }
+    // cmux-rbf #cm-126.12
+    @Test func enterDesignFocusRowEntersOnTheTerminalAndItsAgentPane() throws {
+        let w = Workspace(); defer { w.teardownAllPanels() }
+        let terminalId = try #require(w.focusedPanelId)
+        let terminal = try #require(w.terminalPanel(for: terminalId))
+        terminal.adoptStableSurfaceId(UUID())
+        let outie = try #require(w.openAgentPane(
+            beside: terminalId, url: URL(string: "https://127.0.0.1:9/outie")!, owner: terminal.stableSurfaceId
+        ))
+        let outiePane = try #require(w.paneId(forPanelId: outie.id))
+        for focused in [terminalId, outie.id] {
+            w.focusPanel(focused)
+            let pane = try #require(w.paneId(forPanelId: focused))
+            let menu = w.figmaButtonMenu(inPane: pane)
+            let item = try #require(menu.items.first { $0.title == "Enter Design Focus" })
+            #expect(item.isEnabled, "the row is disabled from \(focused == terminalId ? "the terminal" : "the Agent Pane")")
+            try select("Enter Design Focus", in: menu)
+            #expect(w.isDesignFocusActive)
+            #expect(w.bonsplitController.pairZoomPanes?.second == outiePane)
+            #expect(w.toggleDesignFocus())
+        }
+    }
+    // cmux-rbf #cm-126.12
+    @Test func switchPreviewAndEditorAnswersFalseOnAnAgentPanePair() throws {
+        let w = Workspace(); defer { w.teardownAllPanels() }
+        let terminalId = try #require(w.focusedPanelId)
+        let terminal = try #require(w.terminalPanel(for: terminalId))
+        terminal.adoptStableSurfaceId(UUID())
+        let terminalPane = try #require(w.paneId(forPanelId: terminalId))
+        let hidden = try #require(w.newBrowserSurface(
+            inPane: terminalPane, url: URL(string: "https://www.figma.com/design/KEYHID/hidden"), focus: false,
+            allowsExternalBrowserFallback: false, chromeVisibility: BrowserChromeVisibility(omnibarVisible: false)
+        ))
+        let outie = try #require(w.openAgentPane(
+            beside: terminalId, url: URL(string: "https://127.0.0.1:9/outie")!, owner: terminal.stableSurfaceId
+        ))
+        w.focusPanel(terminalId)
+        w.focusPanel(outie.id)
+        try #require(w.toggleDesignFocus())
+        try #require(w.bonsplitController.pairZoomPanes?.second == w.paneId(forPanelId: outie.id), "the pair is not the Agent Pane's")
+        let before = panelAddress(hidden)
+
+        #expect(!w.switchFigmaPreviewAndEditor())
+        #expect(panelAddress(hidden) == before, "the hidden Figma page changed side")
+    }
     // cmux-rbf #cm-73.16 R6, amended for #cm-73.39: the read view is cmux's own page on a trusted
     // internal scheme, not a local file, so a forced local-file ban no longer refuses it. Read opens
     // the read view in a new tab and hands nothing to the system browser.

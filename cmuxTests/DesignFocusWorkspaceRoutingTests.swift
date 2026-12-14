@@ -64,7 +64,56 @@ struct DesignFocusWorkspaceRoutingTests {
                 )
             )
             figmaPanelId = browser.id
-            figmaPaneId = try #require(workspace.paneId(forPanelId: browser.id))
+            figmaPaneId = workspace.paneId(forPanelId: browser.id)
+        }
+
+        // cmux-rbf #cm-126.12: the terminal's Agent Pane and a third pane, for the outie pair.
+        var outiePanelId: UUID?
+        var outiePaneId: PaneID?
+        var thirdPanelId: UUID?
+        var thirdPaneId: PaneID?
+
+        /// The terminal's Agent Pane, opened to its right as `show` opens one.
+        func addOutie(_ address: String = "https://example.org/one") throws {
+            let terminal = try #require(workspace.terminalPanel(for: terminalPanelId))
+            terminal.adoptStableSurfaceId(UUID())
+            let outie = try #require(workspace.openAgentPane(
+                beside: terminalPanelId, url: URL(string: address)!, owner: terminal.stableSurfaceId
+            ))
+            outiePanelId = outie.id
+            outiePaneId = workspace.paneId(forPanelId: outie.id)
+        }
+
+        /// A second terminal below the first, in a pane of its own: the pane the mode hides.
+        func addThird() throws {
+            let third = try #require(workspace.newTerminalSplit(
+                from: terminalPanelId, orientation: .vertical, focus: false
+            ))
+            thirdPanelId = third.id
+            thirdPaneId = workspace.paneId(forPanelId: third.id)
+        }
+
+        /// A red below must come from the picker, not from a wrong rig: the outie is an Agent Pane of the terminal.
+        func requireOutieRig() throws {
+            let outieId = try #require(outiePanelId)
+            let outie = try #require(workspace.panels[outieId] as? BrowserPanel)
+            try #require(outie.ownedKind == .agentPane)
+            let terminal = try #require(workspace.terminalPanel(for: terminalPanelId))
+            try #require(workspace.agentPanes(ownedBy: terminal.stableSurfaceId) == [outieId])
+            try #require(outiePaneId != nil && outiePaneId != terminalPaneId)
+        }
+
+        /// Puts the workspace in the mode on the terminal and its outie, by the key from the outie, then puts the keyboard in the terminal.
+        @discardableResult
+        func enterOutiePair() throws -> Bool {
+            let second = try #require(outiePaneId)
+            let outieId = try #require(outiePanelId)
+            workspace.focusPanel(outieId)
+            _ = workspace.toggleDesignFocus()
+            workspace.focusPanel(terminalPanelId)
+            try #require(workspace.bonsplitController.pairZoomPanes?.first == terminalPaneId)
+            try #require(workspace.bonsplitController.pairZoomPanes?.second == second)
+            return true
         }
 
         func cleanup() {
@@ -1001,5 +1050,447 @@ struct DesignFocusWorkspaceRoutingTests {
         #expect(controller.setPairZoomDividerPosition(0.7))
         h.workspace.splitTabBarDidRequestEqualizePair(controller)
         #expect(abs((controller.pairZoomDividerPosition ?? 0) - 0.5) < 0.001)
+    }
+}
+
+// cmux-rbf #cm-126.12: Design Focus takes the Agent Pane (Scenarios 172 and 174, the workspace side).
+extension DesignFocusWorkspaceRoutingTests {
+
+    private static let figmaPage = URL(string: "https://www.figma.com/design/KEY999/agent-opened")!
+
+    private func oneMainQueueTurn() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    private func openAsAgent(_ h: Harness) -> BrowserPanel? {
+        h.workspace.newBrowserSplit(
+            from: h.terminalPanelId,
+            orientation: .horizontal,
+            url: Self.figmaPage,
+            focus: false,
+            creationPolicy: .automationPreload,
+            chromeVisibility: BrowserChromeVisibility(omnibarVisible: false),
+            designFocusAsker: .agent
+        )
+    }
+
+    @Test("rig control: the same tree with a Figma pane in place of the outie enters, so a red below is the outie's")
+    func outieRigControlWithAFigmaPaneEnters() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addFigmaSplit()
+        try h.addThird()
+        #expect(h.workspace.toggleDesignFocus())
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.first == h.terminalPaneId)
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.second == h.figmaPaneId)
+    }
+
+    @Test("172 from the terminal: the toggle shows the terminal and its outie, hides the third pane with its tabs, keeps the keyboard")
+    func outieEntryFromTheTerminalShowsTheTwoAndHidesTheThird() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        let thirdPane = try #require(h.thirdPaneId)
+        let thirdPanel = try #require(h.thirdPanelId)
+        let thirdTabsBefore = h.workspace.bonsplitController.tabs(inPane: thirdPane).map(\.id)
+        h.workspace.focusPanel(h.terminalPanelId)
+
+        #expect(h.workspace.toggleDesignFocus(), "the key refused: the picker sees no Figma tab, an Agent Pane isn't one")
+
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.first == h.terminalPaneId)
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.second == h.outiePaneId)
+        #expect(h.workspace.bonsplitController.tabs(inPane: thirdPane).map(\.id) == thirdTabsBefore)
+        #expect(h.workspace.panels[thirdPanel] != nil)
+        #expect(h.workspace.focusedPanelId == h.terminalPanelId)
+    }
+
+    @Test("172 from the outie: the same two, and the keyboard stays in the outie")
+    func outieEntryFromTheOutieKeepsTheKeyboardThere() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        let outieId = try #require(h.outiePanelId)
+        h.workspace.focusPanel(outieId)
+        try #require(h.workspace.focusedPanelId == outieId)
+
+        #expect(h.workspace.toggleDesignFocus(), "the key refused with the keyboard in the outie")
+
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.first == h.terminalPaneId)
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.second == h.outiePaneId)
+        #expect(h.workspace.focusedPanelId == outieId)
+    }
+
+    @Test("172 the key again brings back the same pane tree, selected tabs, sizes and focus, from the terminal and from the outie")
+    func outieLeaveRestoresTreeSelectedTabsAndSizes() throws {
+        for startInOutie in [false, true] {
+            let h = try Harness(); defer { h.cleanup() }
+            try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+            let controller = h.workspace.bonsplitController
+            let outieId = try #require(h.outiePanelId)
+            let startPanel = startInOutie ? outieId : h.terminalPanelId
+            h.workspace.focusPanel(startPanel)
+            let tree = controller.treeSnapshot()
+            let selected = controller.allPaneIds.map { controller.selectedTab(inPane: $0)?.id }
+            let focused = h.workspace.focusedPanelId
+
+            #expect(h.workspace.toggleDesignFocus(), "entry refused (start in outie: \(startInOutie))")
+            #expect(h.workspace.toggleDesignFocus())
+
+            #expect(!h.workspace.isDesignFocusActive)
+            #expect(controller.treeSnapshot() == tree, "tree differs (start in outie: \(startInOutie))")
+            #expect(controller.allPaneIds.map { controller.selectedTab(inPane: $0)?.id } == selected)
+            #expect(h.workspace.focusedPanelId == focused)
+        }
+    }
+
+    @Test("172 an outie that is a tab behind its terminal moves beside it for the mode and back to its index after")
+    func outieBehindItsTerminalMovesBesideAndBack() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird()
+        let controller = h.workspace.bonsplitController
+        let outieId = try #require(h.outiePanelId)
+        #expect(h.workspace.moveSurface(panelId: outieId, toPane: h.terminalPaneId, focus: false))
+        let outieTab = try #require(h.workspace.surfaceIdFromPanelId(outieId))
+        let terminalTab = try #require(h.workspace.surfaceIdFromPanelId(h.terminalPanelId))
+        controller.selectTab(terminalTab)
+        h.workspace.focusPanel(h.terminalPanelId)
+        let tabsBefore = controller.tabs(inPane: h.terminalPaneId).map(\.id)
+        try #require(tabsBefore.count == 2 && tabsBefore.contains(outieTab))
+
+        #expect(h.workspace.toggleDesignFocus(), "the key refused with the outie behind its terminal")
+
+        let second = controller.pairZoomPanes?.second
+        #expect(h.workspace.designFocusMovedTab != nil)
+        #expect(second != nil && second != h.terminalPaneId)
+        if let second { #expect(controller.selectedTab(inPane: second)?.id == outieTab) }
+
+        #expect(h.workspace.toggleDesignFocus())
+        #expect(controller.tabs(inPane: h.terminalPaneId).map(\.id) == tabsBefore)
+        #expect(controller.selectedTab(inPane: h.terminalPaneId)?.id == terminalTab)
+    }
+
+    @Test("172 closing the outie ends the mode")
+    func closingTheOutieEndsTheMode() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        let outieId = try #require(h.outiePanelId)
+        h.workspace.focusPanel(h.terminalPanelId)
+        #expect(h.workspace.toggleDesignFocus(), "entry refused")
+        #expect(h.workspace.closePanel(outieId, force: true))
+        await oneMainQueueTurn()
+        #expect(!h.workspace.isDesignFocusActive)
+    }
+
+    @Test("172 closing the terminal ends the mode")
+    func closingTheTerminalEndsTheMode() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        h.workspace.focusPanel(h.terminalPanelId)
+        #expect(h.workspace.toggleDesignFocus(), "entry refused")
+        #expect(h.workspace.closePanel(h.terminalPanelId, force: true))
+        await oneMainQueueTurn()
+        #expect(!h.workspace.isDesignFocusActive)
+    }
+
+    @Test("172 a canvas workspace refuses, with an outie in it (a control: the canvas check comes first)")
+    func canvasWorkspaceRefusesTheOutiePair() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        h.workspace.layoutMode = .canvas
+        #expect(!h.workspace.toggleDesignFocus())
+        #expect(!h.workspace.isDesignFocusActive)
+    }
+
+    @Test("172 an outie not loaded since a restart pairs with its terminal, and loads")
+    func deferredOutieEntersAndLoads() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        let outieId = try #require(h.outiePanelId)
+        let snapshot = h.workspace.sessionSnapshot(includeScrollback: false)
+        let restored = Workspace()
+        defer { restored.teardownAllPanels() }
+        let remap = restored.restoreSessionSnapshot(snapshot, deferBrowserPanels: true)
+        let restoredTerminal = try #require(remap[h.terminalPanelId])
+        let restoredOutie = try #require(remap[outieId])
+        try #require(restored.panels[restoredOutie] is DeferredBrowserPanel)
+        restored.focusPanel(restoredTerminal)
+
+        #expect(restored.toggleDesignFocus(), "the key refused with a restored, not yet loaded outie")
+
+        #expect(restored.bonsplitController.pairZoomPanes?.second == restored.paneId(forPanelId: restoredOutie))
+        #expect(restored.panels[restoredOutie] is BrowserPanel, "the outie is still a placeholder")
+    }
+
+    @Test("172 on the outie pair the flip, 50/50 and Toggle Pane Zoom do what they do on a Figma pair")
+    func outiePairFlipEqualizeAndZoomAsOnAFigmaPair() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        let controller = h.workspace.bonsplitController
+        let outieId = try #require(h.outiePanelId)
+        let outie = try #require(h.workspace.panels[outieId] as? BrowserPanel)
+        let outiePane = try #require(h.outiePaneId)
+        h.workspace.focusPanel(h.terminalPanelId)
+        #expect(h.workspace.toggleDesignFocus(), "entry refused")
+        h.workspace.updateDesignFocusOrientationIfNeeded(areaSize: CGSize(width: 1800, height: 1000))
+        #expect(controller.pairZoomOrientation == .horizontal)
+
+        #expect(h.workspace.flipDesignFocusLayout(requestBoardLayout: { _ in }))
+        #expect(controller.pairZoomOrientation == .vertical)
+        #expect(outie.figmaBoardLayoutBinding == nil)
+
+        #expect(controller.setPairZoomDividerPosition(0.7))
+        #expect(h.workspace.equalizeDesignFocusPair())
+        #expect(abs((controller.pairZoomDividerPosition ?? 0) - 0.5) < 0.001)
+
+        #expect(controller.togglePaneZoom(inPane: outiePane))
+        #expect(controller.zoomedPaneId == outiePane)
+        #expect(controller.isPairZoomed)
+        #expect(!h.workspace.flipDesignFocusLayout(requestBoardLayout: { _ in }))
+        #expect(controller.togglePaneZoom(inPane: outiePane))
+        #expect(controller.zoomedPaneId == nil)
+        #expect(h.workspace.flipDesignFocusLayout(requestBoardLayout: { _ in }))
+    }
+
+    @Test("172 on the outie pair the pane keys go between the two and never to a hidden pane, as on a Figma pair (a control)")
+    func outiePairPaneKeysStayInThePair() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        let outieId = try #require(h.outiePanelId)
+        try h.enterOutiePair()
+        h.workspace.updateDesignFocusOrientationIfNeeded(areaSize: CGSize(width: 1800, height: 1000))
+        try #require(h.workspace.bonsplitController.pairZoomOrientation == .horizontal)
+
+        _ = h.workspace.moveFocus(direction: .down)
+        #expect(h.workspace.focusedPanelId == h.terminalPanelId, "the pane below the terminal is hidden, and the key went there")
+        _ = h.workspace.moveFocus(direction: .right)
+        #expect(h.workspace.focusedPanelId == outieId)
+        _ = h.workspace.moveFocus(direction: .left)
+        #expect(h.workspace.focusedPanelId == h.terminalPanelId)
+        #expect(h.workspace.isDesignFocusActive)
+    }
+
+    @Test("174 a Markdown file clicked in the terminal ends the mode and shows in a pane of its own, never over the outie (a control)")
+    func markdownFileFromTheTerminalEndsTheModeAndShows() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        let outiePane = try #require(h.outiePaneId)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("cm-126-12-\(UUID().uuidString).md")
+        try "# Notes".write(to: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try h.enterOutiePair()
+
+        let opened = try #require(h.workspace.openOrFocusMarkdownSplit(from: h.terminalPanelId, filePath: file.path))
+
+        #expect(!h.workspace.isDesignFocusActive)
+        #expect(h.workspace.focusedPanelId == opened.id)
+        #expect(h.workspace.paneId(forPanelId: opened.id) != outiePane)
+        #expect(h.workspace.bonsplitController.tabs(inPane: outiePane).count == 1)
+    }
+
+    @Test("174 an agent's Figma open while the outie shows leaves the pair, the focus and the outie's pane as they were, with the page out of sight")
+    func agentFigmaOpenWhileOutieShowsLeavesPairFocusAndOutiePane() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        _ = try h.enterOutiePair()
+        let controller = h.workspace.bonsplitController
+        let pairBefore = controller.pairZoomPanes
+        let focusBefore = h.workspace.focusedPanelId
+        let outiePane = try #require(h.outiePaneId)
+        let outieTabsBefore = controller.tabs(inPane: outiePane).map(\.id)
+
+        let opened = openAsAgent(h)
+
+        #expect(opened != nil)
+        #expect(h.workspace.isDesignFocusActive)
+        #expect(controller.pairZoomPanes?.first == pairBefore?.first)
+        #expect(controller.pairZoomPanes?.second == pairBefore?.second)
+        #expect(h.workspace.focusedPanelId == focusBefore)
+        #expect(controller.tabs(inPane: outiePane).map(\.id) == outieTabsBefore, "the Figma page was added to the outie's pane")
+        if let opened {
+            let pane = h.workspace.paneId(forPanelId: opened.id)
+            #expect(pane != pairBefore?.first && pane != pairBefore?.second, "the Figma page is in a pane of the pair")
+        }
+    }
+
+    @Test("174 the same open with the terminal zoomed over the pair ends the mode")
+    func agentFigmaOpenWithTheTerminalZoomedEndsTheMode() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        _ = try h.enterOutiePair()
+        #expect(h.workspace.bonsplitController.togglePaneZoom(inPane: h.terminalPaneId))
+        try #require(h.workspace.bonsplitController.zoomedPaneId == h.terminalPaneId)
+
+        _ = openAsAgent(h)
+
+        #expect(!h.workspace.isDesignFocusActive, "the mode stayed on")
+    }
+
+    @Test("174 a web link clicked in the terminal goes to the default-browser recorder once, and the mode stays (a control)")
+    func webLinkClickedInTheTerminalGoesToTheRecorderAndTheModeStays() throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addOutie(); try h.addThird(); try h.requireOutieRig()
+        _ = try h.enterOutiePair()
+        let pairBefore = h.workspace.bonsplitController.pairZoomPanes
+        let url = URL(string: "https://example.com/blog/article")!
+
+        #expect(h.workspace.openTerminalBrowserLink(url: url, sourcePanelId: h.terminalPanelId))
+
+        #expect(h.openedExternalURLs == [url])
+        #expect(h.workspace.isDesignFocusActive)
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.second == pairBefore?.second)
+    }
+
+    @Test("174 with a Figma page in the outie's place, closing the hidden outie keeps the mode and closing the Figma pane ends it (a control)")
+    func closingTheHiddenOutieKeepsTheModeAndClosingTheFigmaPaneEndsIt() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        try h.addFigmaSplit()
+        try h.addOutie(); try h.requireOutieRig()
+        let figmaId = try #require(h.figmaPanelId)
+        let outieId = try #require(h.outiePanelId)
+        h.workspace.focusPanel(figmaId)
+        #expect(h.workspace.toggleDesignFocus())
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.second == h.figmaPaneId)
+
+        #expect(h.workspace.closePanel(outieId, force: true))
+        await oneMainQueueTurn()
+        #expect(h.workspace.isDesignFocusActive, "closing the hidden outie ended the mode")
+
+        #expect(h.workspace.closePanel(figmaId, force: true))
+        await oneMainQueueTurn()
+        #expect(!h.workspace.isDesignFocusActive)
+    }
+}
+
+// cmux-rbf #cm-126.12: Scenario 172, the last-in time while the mode is entered and left.
+extension DesignFocusWorkspaceRoutingTests {
+
+    @Test("leaving keeps his pane: enter on the Agent Pane, click a Figma link, click the terminal, leave, enter gives the Figma page")
+    func leavingKeepsTheFigmaPageHeWasLastIn() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try h.addOutie()
+        try h.requireOutieRig()
+        let outieId = try #require(h.outiePanelId)
+        h.workspace.focusIntentEvent = { FigmaPaneOwnerTests.inputEvent(.leftMouseDown, age: 0) }
+        _ = try h.enterOutiePair()
+        let outiePane = try #require(h.outiePaneId)
+        try #require(h.workspace.bonsplitController.pairZoomPanes?.second == outiePane)
+
+        #expect(h.workspace.openClickedFigmaLink(URL(string: "https://www.figma.com/design/KEYNEW/new")!, sourcePanelId: h.terminalPanelId))
+        await oneMainQueueTurn()
+        let pagePane = try #require(h.workspace.bonsplitController.pairZoomPanes?.second)
+        try #require(pagePane != outiePane, "the click did not put the Figma page in the pair")
+        h.workspace.focusPanel(h.terminalPanelId)
+        #expect(h.workspace.toggleDesignFocus())
+        await oneMainQueueTurn()
+        #expect(!h.workspace.isDesignFocusActive)
+        #expect(h.workspace.panels[outieId] != nil)
+
+        h.workspace.focusPanel(h.terminalPanelId)
+        #expect(h.workspace.toggleDesignFocus())
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.second == pagePane, "entering again did not give the Figma page he was last in")
+    }
+
+    @Test("entering from the terminal with a fresh key event leaves the Agent Pane's last-in time unset")
+    func enteringFromTheTerminalMarksNoPage() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try h.addOutie()
+        let outieId = try #require(h.outiePanelId)
+        let outie = try #require(h.workspace.panels[outieId] as? BrowserPanel)
+        h.workspace.focusPanel(h.terminalPanelId)
+        h.workspace.focusIntentEvent = { FigmaPaneOwnerTests.inputEvent(.keyDown, age: 0) }
+
+        #expect(h.workspace.toggleDesignFocus())
+        await oneMainQueueTurn()
+
+        #expect(h.workspace.bonsplitController.pairZoomPanes?.second == h.outiePaneId)
+        #expect(outie.lastInAt == nil, "entering marked the Agent Pane as the one he was last in")
+    }
+
+    @Test("leaving a Figma pair whose pane held the Agent Pane as its earlier tab leaves the Agent Pane's last-in time unset")
+    func leavingARestoredTabMarksNoPage() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try h.addOutie()
+        let outieId = try #require(h.outiePanelId)
+        let outiePane = try #require(h.outiePaneId)
+        let outie = try #require(h.workspace.panels[outieId] as? BrowserPanel)
+        // A Figma tab behind the Agent Pane, in its pane: entering selects it, leaving selects the Agent Pane again.
+        let figma = try #require(h.workspace.newBrowserSurface(
+            inPane: outiePane, url: URL(string: "https://www.figma.com/design/KEYBEHIND/behind"), focus: false,
+            allowsExternalBrowserFallback: false, chromeVisibility: BrowserChromeVisibility(omnibarVisible: false)
+        ))
+        // The Agent Pane is the pane's selected tab, the Figma tab sits behind it.
+        let outieTab = try #require(h.workspace.surfaceIdFromPanelId(outieId))
+        h.workspace.bonsplitController.selectTab(outieTab)
+        h.workspace.focusPanel(h.terminalPanelId)
+        try #require(h.workspace.bonsplitController.selectedTab(inPane: outiePane)?.id == outieTab, "the Agent Pane is not its pane's selected tab")
+        h.workspace.focusIntentEvent = { FigmaPaneOwnerTests.inputEvent(.keyDown, age: 0) }
+        try #require(h.workspace.toggleDesignFocus())
+        await oneMainQueueTurn()
+        let controller = h.workspace.bonsplitController
+        try #require(controller.selectedTab(inPane: outiePane)?.id == h.workspace.surfaceIdFromPanelId(figma.id), "the pair did not take the Figma tab")
+
+        #expect(h.workspace.toggleDesignFocus())
+        await oneMainQueueTurn()
+
+        #expect(!h.workspace.isDesignFocusActive)
+        #expect(controller.selectedTab(inPane: outiePane)?.id == h.workspace.surfaceIdFromPanelId(outieId), "leaving did not bring the Agent Pane back")
+        #expect(outie.lastInAt == nil, "leaving marked the Agent Pane as the one he was last in")
+        #expect(figma.lastInAt == nil)
+    }
+
+    @Test("entering and leaving with a fresh key event set no page's last-in time but the one that had the focus")
+    func enteringAndLeavingMarksOnlyTheFocusedPage() async throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try h.addFigmaSplit()
+        try h.addOutie()
+        let outieId = try #require(h.outiePanelId)
+        let figmaId = try #require(h.figmaPanelId)
+        let outie = try #require(h.workspace.panels[outieId] as? BrowserPanel)
+        let figma = try #require(h.workspace.panels[figmaId] as? BrowserPanel)
+        // The key is the only thing Tom did: focus is set first, with no event, so only the toggle can stamp a page.
+        h.workspace.focusPanel(outieId)
+        #expect(outie.lastInAt == nil && figma.lastInAt == nil, "setup stamped a page")
+        h.workspace.focusIntentEvent = { FigmaPaneOwnerTests.inputEvent(.keyDown, age: 0) }
+
+        #expect(h.workspace.toggleDesignFocus())
+        // Right after the toggle, before anything queued lands: the key's own record.
+        #expect(outie.lastInAt != nil, "the toggle did not record the page that had the focus")
+        await oneMainQueueTurn() // focus or a tab selection queued on the main queue lands here, key still fresh
+        #expect(h.workspace.isDesignFocusActive)
+        #expect(outie.lastInAt != nil, "the page that had the focus was not recorded")
+        let stamped = outie.lastInAt
+        // Leaving moves focus and selects tabs while the key is still fresh.
+        h.workspace.focusPanel(h.terminalPanelId)
+        #expect(h.workspace.toggleDesignFocus())
+        await oneMainQueueTurn()
+        #expect(!h.workspace.isDesignFocusActive)
+
+        #expect(figma.lastInAt == nil, "entering or leaving stamped the Figma page")
+        #expect(outie.lastInAt == stamped, "leaving from the terminal stamped the outie again")
+    }
+
+    @Test("the key that leaves the mode records the page that had the focus, as soon as it returns")
+    func leavingRecordsTheFocusedPageAtOnce() throws {
+        let h = try Harness()
+        defer { h.cleanup() }
+        try h.addOutie()
+        try h.requireOutieRig()
+        let outieId = try #require(h.outiePanelId)
+        let outie = try #require(h.workspace.panels[outieId] as? BrowserPanel)
+        _ = try h.enterOutiePair()
+        // The Agent Pane has the focus by his hand elsewhere (no event), so nothing has stamped it yet.
+        h.workspace.focusIntentEvent = { nil }
+        h.workspace.focusPanel(outieId)
+        try #require(h.workspace.isDesignFocusActive)
+        try #require(outie.lastInAt == nil, "setup stamped the page")
+        h.workspace.focusIntentEvent = { FigmaPaneOwnerTests.inputEvent(.keyDown, age: 0) }
+
+        #expect(h.workspace.toggleDesignFocus())
+
+        #expect(!h.workspace.isDesignFocusActive)
+        #expect(outie.lastInAt != nil, "leaving did not record the page that had the focus")
     }
 }

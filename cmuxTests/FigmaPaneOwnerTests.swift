@@ -1,6 +1,7 @@
 import AppKit
 import CmuxBrowser
 import Foundation
+import SwiftUI
 import Testing
 
 #if canImport(cmux_DEV)
@@ -544,7 +545,7 @@ struct FigmaPaneOwnerTests {
             rig.workspace.focusPanel(pane.id)
             let selection = try #require(rig.workspace.pickDesignFocusPair())
             #expect(selection.terminalTab.id == (try tabId(rig, rig.terminalA.id)))
-            #expect(selection.figmaTab.id == (try tabId(rig, pane.id)))
+            #expect(selection.pageTab.id == (try tabId(rig, pane.id)))
         }
     }
 
@@ -655,5 +656,280 @@ struct SessionBrowserPanelSnapshotKeepLoadedTests {
         let decoded = try roundTrip(keepLoaded: true, keepsPageActive: true)
         #expect(decoded.keepLoaded == true)
         #expect(decoded.keepsPageActive == true)
+    }
+}
+
+// cmux-rbf #cm-126.12: Scenario 175, only Tom's own click or key counts as being in a pane.
+extension FigmaPaneOwnerTests {
+
+    @MainActor
+    private func addOutie(_ rig: Rig) throws -> BrowserPanel {
+        try #require(rig.workspace.openAgentPane(
+            beside: rig.terminalA.id, url: URL(string: "https://127.0.0.1:9/outie")!, owner: rig.terminalA.stableSurfaceId
+        ))
+    }
+
+    @MainActor
+    private func addPlainPage(_ rig: Rig) throws -> BrowserPanel {
+        try #require(rig.workspace.newBrowserSplit(
+            from: rig.terminalA.id, orientation: .horizontal, url: URL(string: "https://127.0.0.1:9/plain")!, focus: false
+        ))
+    }
+
+    @Test("a click 0.1 s old on an outie, and on a Figma page, sets its last-in time, and a later one moves it")
+    func freshClickSetsTheLastInTime() throws {
+        try withRig { rig in
+            let outie = try addOutie(rig)
+            let figma = try rig.addFigmaPane()
+            #expect(outie.lastInAt == nil && figma.lastInAt == nil)
+            @MainActor func click(at now: TimeInterval) -> NSEvent { Self.inputEvent(.leftMouseDown, age: 0.1, now: now) }
+            rig.workspace.recordLastTomWasInPage(outie.id, event: click(at: 10), now: 10)
+            rig.workspace.recordLastTomWasInPage(figma.id, event: click(at: 20), now: 20)
+            #expect(outie.lastInAt == 10)
+            #expect(figma.lastInAt == 20)
+            rig.workspace.recordLastTomWasInPage(outie.id, event: click(at: 30), now: 30)
+            #expect(outie.lastInAt == 30, "a newer click did not move the time")
+            #expect(figma.lastInAt == 20)
+        }
+    }
+
+    // Scenario 177's click handler: a click in an Agent Pane that already has the focus (as after a restart) marks it. The view
+    // is mounted, since the handler is the view's own.
+    @Test("a click on an Agent Pane's web view, in the mounted pane view, sets its last-in time; another pane's web view sets nothing")
+    func clickHandlerOfTheMountedPaneViewSetsTheLastInTime() async throws {
+        let rig = try Rig(); defer { rig.cleanup() }
+        let appDelegate = try #require(AppDelegate.shared)
+        let windowId = appDelegate.registerMainWindowContextForTesting(tabManager: rig.manager)
+        defer { appDelegate.unregisterMainWindowContextForTesting(windowId: windowId) }
+        let outie = try addOutie(rig)
+        let figma = try rig.addFigmaPane()
+        let paneId = try #require(rig.workspace.paneId(forPanelId: outie.id))
+        let host = NSHostingView(rootView: BrowserPanelView(
+            panel: outie, paneId: paneId, isFocused: true, isVisibleInUI: true, portalPriority: 0,
+            paneOwnershipOverride: nil, resolvedColorScheme: .light, inheritedColorScheme: .light,
+            resolvedThemeBackgroundColor: .white, onRequestPanelFocus: {}
+        ))
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 600, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        rig.workspace.focusIntentEvent = { Self.inputEvent(.leftMouseDown, age: 0) }
+
+        // Control: a click in another pane's web view is not this view's.
+        NotificationCenter.default.post(name: .webViewDidReceiveClick, object: figma.webView)
+        #expect(outie.lastInAt == nil, "another pane's click marked the Agent Pane")
+
+        NotificationCenter.default.post(name: .webViewDidReceiveClick, object: outie.webView)
+        #expect(outie.lastInAt != nil, "a click on the Agent Pane's web view did not mark it (is the view mounted?)")
+    }
+
+    @Test("an agent's focus on a page in another workspace, with his key fresh in this one, sets no last-in time, even after the queued focus; his own later click does")
+    func socketFocusInAnotherWorkspaceSetsNothingAfterTheQueuedFocus() async throws {
+        let rig = try Rig(); defer { rig.cleanup() }
+        let other = rig.manager.addWorkspace(select: false)
+        defer { other.teardownAllPanels() }
+        let otherTerminal = try #require(other.focusedPanelId)
+        let figma = try #require(other.newBrowserSplit(
+            from: otherTerminal, orientation: .horizontal, url: URL(string: figmaEditorLink), focus: false,
+            allowsExternalBrowserFallback: false, chromeVisibility: BrowserChromeVisibility(omnibarVisible: false)
+        ))
+        // One key press of his, in the workspace he is in: every call of the supplier answers the same event.
+        let key = Self.inputEvent(.keyDown, age: 0)
+        rig.workspace.focusIntentEvent = { key }
+        other.focusIntentEvent = { key }
+        try #require(other.focusedPanelId != figma.id, "setup: the page already has the focus")
+
+        let response = try rig.call("surface.focus", [
+            "workspace_id": other.id.uuidString,
+            "surface_id": figma.id.uuidString
+        ])
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } } // the queued focus of the selected workspace
+
+        try #require(Workspace.isTomsOwnInput(key, now: ProcessInfo.processInfo.systemUptime), "the host stalled: his key is no longer fresh")
+        #expect(response["ok"] as? Bool == true)
+        #expect(rig.manager.selectedWorkspace?.id == other.id, "the call did not select the other workspace")
+        #expect(figma.lastInAt == nil, "an agent's focus in another workspace marked the page, through the queued focus")
+
+        // Control: his own click, a later event, does record.
+        let click = Self.inputEvent(.leftMouseDown, age: 0)
+        other.focusIntentEvent = { click }
+        other.focusPanel(otherTerminal)
+        other.focusPanel(figma.id)
+        try #require(Workspace.isTomsOwnInput(click, now: ProcessInfo.processInfo.systemUptime), "the host stalled: his click is no longer fresh")
+        #expect(figma.lastInAt != nil, "a later click of Tom's did not record")
+    }
+
+    @Test("an agent's focus in another workspace, then his key released before the queued focus runs, still sets no last-in time")
+    func socketFocusInAnotherWorkspaceWithTheKeyReleasedSetsNothing() async throws {
+        let rig = try Rig(); defer { rig.cleanup() }
+        let other = rig.manager.addWorkspace(select: false)
+        defer { other.teardownAllPanels() }
+        let otherTerminal = try #require(other.focusedPanelId)
+        let figma = try #require(other.newBrowserSplit(
+            from: otherTerminal, orientation: .horizontal, url: URL(string: figmaEditorLink), focus: false,
+            allowsExternalBrowserFallback: false, chromeVisibility: BrowserChromeVisibility(omnibarVisible: false)
+        ))
+        let press = Self.inputEvent(.keyDown, age: 0)
+        rig.workspace.focusIntentEvent = { press }
+        other.focusIntentEvent = { press }
+        try #require(other.focusedPanelId != figma.id, "setup: the page already has the focus")
+
+        let response = try rig.call("surface.focus", [
+            "workspace_id": other.id.uuidString,
+            "surface_id": figma.id.uuidString
+        ])
+        let release = Self.inputEvent(.keyUp, age: 0)
+        rig.workspace.focusIntentEvent = { release }
+        other.focusIntentEvent = { release }
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+
+        try #require(Workspace.isTomsOwnInput(release, now: ProcessInfo.processInfo.systemUptime), "the host stalled: his key is no longer fresh")
+        #expect(response["ok"] as? Bool == true)
+        #expect(figma.lastInAt == nil, "the queued focus marked the page under the key's release")
+    }
+
+    @Test("an agent's workspace.select, naming no pane, sets no last-in time on the page that has the focus there; his own switch does")
+    func socketWorkspaceSelectSetsNothingButHisOwnSwitchDoes() async throws {
+        let rig = try Rig(); defer { rig.cleanup() }
+        let other = rig.manager.addWorkspace(select: false)
+        defer { other.teardownAllPanels() }
+        let otherTerminal = try #require(other.focusedPanelId)
+        let figma = try #require(other.newBrowserSplit(
+            from: otherTerminal, orientation: .horizontal, url: URL(string: figmaEditorLink), focus: false,
+            allowsExternalBrowserFallback: false, chromeVisibility: BrowserChromeVisibility(omnibarVisible: false)
+        ))
+        other.focusIntentEvent = { nil }
+        other.focusPanel(figma.id)
+        try #require(other.focusedPanelId == figma.id, "setup: the page does not have the focus")
+        try #require(figma.lastInAt == nil, "setup stamped the page")
+        func turn() async { await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } } }
+        let key = Self.inputEvent(.keyDown, age: 0)
+        rig.workspace.focusIntentEvent = { key }
+        other.focusIntentEvent = { key }
+
+        let response = try rig.call("workspace.select", ["workspace_id": other.id.uuidString])
+        await turn()
+
+        try #require(Workspace.isTomsOwnInput(key, now: ProcessInfo.processInfo.systemUptime), "the host stalled: his key is no longer fresh")
+        #expect(response["ok"] as? Bool == true)
+        #expect(rig.manager.selectedWorkspace?.id == other.id, "the call did not select the workspace")
+        #expect(figma.lastInAt == nil, "an agent's workspace.select marked the page that had the focus")
+
+        // Control: he goes back and switches here himself, outside any socket command.
+        rig.manager.selectWorkspace(rig.workspace)
+        await turn()
+        let click = Self.inputEvent(.leftMouseDown, age: 0)
+        other.focusIntentEvent = { click }
+        rig.manager.selectWorkspace(other)
+        await turn()
+        try #require(Workspace.isTomsOwnInput(click, now: ProcessInfo.processInfo.systemUptime), "the host stalled: his click is no longer fresh")
+        #expect(figma.lastInAt != nil, "his own switch did not record the page")
+    }
+
+    @Test("selecting the Agent Pane's tab through the controller, as a click on its tab does, sets its last-in time with a fresh click and not without")
+    func selectingTheTabThroughTheControllerSetsTheLastInTime() throws {
+        let rig = try Rig(); defer { rig.cleanup() }
+        let outie = try addOutie(rig)
+        let outiePane = try #require(rig.workspace.paneId(forPanelId: outie.id))
+        let cover = try #require(rig.workspace.newBrowserSurface(
+            inPane: outiePane, url: URL(string: "https://127.0.0.1:9/cover"), focus: false, allowsExternalBrowserFallback: false
+        ))
+        let outieTab = try #require(rig.workspace.surfaceIdFromPanelId(outie.id))
+        let coverTab = try #require(rig.workspace.surfaceIdFromPanelId(cover.id))
+        let controller = rig.workspace.bonsplitController
+
+        // Control: with no event the same selection sets nothing.
+        rig.workspace.focusIntentEvent = { nil }
+        controller.selectTab(coverTab)
+        controller.selectTab(outieTab)
+        try #require(controller.selectedTab(inPane: outiePane)?.id == outieTab, "the selection did not move")
+        #expect(outie.lastInAt == nil, "a selection with no event marked the Agent Pane")
+
+        rig.workspace.focusIntentEvent = { Self.inputEvent(.leftMouseDown, age: 0) }
+        controller.selectTab(coverTab)
+        controller.selectTab(outieTab)
+        try #require(controller.selectedTab(inPane: outiePane)?.id == outieTab, "the selection did not move")
+        #expect(outie.lastInAt != nil, "a click selecting the Agent Pane's tab did not mark it")
+    }
+
+    @Test("a focus command over the socket sets no last-in time, with a fresh key event of Tom's under it")
+    func socketFocusSetsNothing() throws {
+        try withRig { rig in
+            let figma = try rig.addFigmaPane()
+            rig.workspace.focusIntentEvent = { Self.inputEvent(.keyDown, age: 0) }
+            let response = try rig.call("surface.focus", [
+                "workspace_id": rig.workspace.id.uuidString,
+                "surface_id": figma.id.uuidString
+            ])
+            #expect(response["ok"] as? Bool == true)
+            #expect(figma.lastInAt == nil, "an agent's focus call marked the page as the one he was last in")
+            // Control: Tom's own focus, with the same event, does record.
+            rig.workspace.focusPanel(rig.terminalA.id)
+            rig.workspace.focusPanel(figma.id)
+            #expect(figma.lastInAt != nil, "the control did not record, so the event under the test is not fresh")
+        }
+    }
+
+    @Test("an event 0.6 s old, no event, and an event of another type set nothing")
+    func staleMissingOrOtherEventsSetNothing() throws {
+        try withRig { rig in
+            let outie = try addOutie(rig)
+            let figma = try rig.addFigmaPane()
+            for event in [Self.inputEvent(.leftMouseDown, age: 0.6), nil, Self.inputEvent(.flagsChanged, age: 0)] {
+                rig.workspace.recordLastTomWasInPage(outie.id, event: event)
+                rig.workspace.recordLastTomWasInPage(figma.id, event: event)
+            }
+            #expect(outie.lastInAt == nil)
+            #expect(figma.lastInAt == nil)
+            // Judged when fresh, the same stale event does record, so only its age differed.
+            let stale = Self.inputEvent(.leftMouseDown, age: 0.6)
+            rig.workspace.recordLastTomWasInPage(outie.id, event: stale, now: stale.timestamp + 0.1)
+            #expect(outie.lastInAt != nil)
+        }
+    }
+
+    @Test("a plain web page, a terminal and a note never get a last-in time")
+    func otherPanelsNeverGetOne() throws {
+        try withRig { rig in
+            let plain = try addPlainPage(rig)
+            let click = Self.inputEvent(.leftMouseDown, age: 0)
+            rig.workspace.recordLastTomWasInPage(plain.id, event: click)
+            rig.workspace.recordLastTomWasInPage(rig.terminalA.id, event: click)
+            #expect(plain.lastInAt == nil)
+        }
+    }
+
+    @Test("a post sets no last-in time: a show, a clear and a navigate with no event of Tom's")
+    func aPostSetsNothing() throws {
+        try withRig { rig in
+            let outie = try addOutie(rig)
+            #expect(rig.workspace.navigateAgentPane(outie.id, to: URL(string: "https://127.0.0.1:9/two")!) != nil)
+            #expect(outie.lastInAt == nil)
+            _ = rig.workspace.clearAgentPane(outie.id)
+            #expect(outie.lastInAt == nil)
+            // A focus call with no current event, as an agent's `surface.focus` is.
+            rig.workspace.focusPanel(outie.id)
+            #expect(outie.lastInAt == nil)
+        }
+    }
+
+    @Test("a pane moved to another workspace keeps its last-in time")
+    func theTimeMovesWithThePane() throws {
+        try withRig { rig in
+            let outie = try addOutie(rig)
+            rig.workspace.recordLastTomWasInPage(outie.id, event: Self.inputEvent(.leftMouseDown, age: 0))
+            let stamped = try #require(outie.lastInAt)
+            let detached = try #require(rig.workspace.detachSurface(panelId: outie.id))
+            let destination = Workspace()
+            defer { destination.teardownAllPanels() }
+            let pane = try #require(destination.bonsplitController.focusedPaneId)
+            #expect(destination.attachDetachedSurface(detached, inPane: pane, focus: false) == outie.id)
+            let moved = try #require(destination.panels[outie.id] as? BrowserPanel)
+            #expect(moved.lastInAt == stamped)
+        }
     }
 }

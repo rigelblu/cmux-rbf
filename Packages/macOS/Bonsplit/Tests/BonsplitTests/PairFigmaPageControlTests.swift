@@ -175,6 +175,51 @@ struct PairFigmaPageControlTests {
         #expect(!controls.compactMap { $0 as? NSButton }.contains { $0.identifier?.rawValue == "paneTabBarControl.figmaMotion" }, "hover row must have no motion button")
     }
 
+    // cmux-rbf #cm-126.12: Scenario 176. An Agent Pane has no Preview / Editor and no boards.
+    private func hoverRow(showsDesignControls: Bool) -> NSHostingView<PairHeaderControlsView> {
+        let host = NSHostingView(rootView: PairHeaderControlsView(
+            orientation: .horizontal, appearance: .init(), tooltips: .init(),
+            barHeight: 28, iconScale: 1, liveOrientation: { .horizontal },
+            onChoose: { _ in }, onEqualize: {}, onExit: {}, figmaPage: .preview,
+            showsDesignControls: showsDesignControls
+        ))
+        host.frame = NSRect(x: 0, y: 0, width: 360, height: 28)
+        host.layoutSubtreeIfNeeded()
+        return host
+    }
+
+    @Test func agentPaneRowLeavesOutTheFigmaSwitchAndTheBoardControl() throws {
+        let drawn = hoverRow(showsDesignControls: true)
+        let left = hoverRow(showsDesignControls: false)
+        let drawnSegments = descendants(drawn).compactMap { $0 as? NSSegmentedControl }
+        let leftSegments = descendants(left).compactMap { $0 as? NSSegmentedControl }
+        #expect(drawnSegments.contains { $0.accessibilityIdentifier() == "paneTabBarControl.figmaPage" }, "control: the Figma row lost its switch")
+        #expect(drawnSegments.contains { $0.segmentCount == 3 }, "control: the Figma row lost its board control")
+        #expect(!leftSegments.contains { $0.accessibilityIdentifier() == "paneTabBarControl.figmaPage" })
+        #expect(!leftSegments.contains { $0.segmentCount == 3 })
+        // What stays: the arrangement switch, 50/50 and exit.
+        #expect(leftSegments.contains { $0.toolTip(forSegment: 0) == "Side by Side" })
+        let buttons = descendants(left).compactMap { $0 as? NSButton }
+        #expect(buttons.contains { $0.identifier?.rawValue == "paneTabBarControl.pairExit" })
+    }
+
+    @Test func agentPaneRowIsAsWideAsWhatItDraws() {
+        let drawn = hoverRow(showsDesignControls: true).fittingSize.width
+        let left = hoverRow(showsDesignControls: false).fittingSize.width
+        let removed = PairHeaderControls.segmentedSize.width + 81 + 2 * PairHeaderControls.segmentedSpacing
+        #expect(abs((drawn - left) - removed) < 1, "drawn \(drawn), left out \(left), expected \(removed) narrower")
+    }
+
+    @Test func controllerHoldsTheDesignControlsValueAndStartsOn() {
+        let controller = BonsplitController()
+        #expect(controller.pairShowsDesignControls)
+        controller.pairShowsDesignControls = false
+        #expect(!controller.pairShowsDesignControls)
+        #expect(!controller.internalController.pairShowsDesignControls)
+        controller.pairShowsDesignControls = true
+        #expect(controller.internalController.pairShowsDesignControls)
+    }
+
     private final class Host: BonsplitDelegate {
         var page: PairFigmaPage? = .preview
         var choices: [PairFigmaPage] = []

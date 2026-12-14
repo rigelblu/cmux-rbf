@@ -8203,7 +8203,10 @@ class TerminalController {
                let paneId = workspace.paneId(forPanelId: context.surfaceId) {
                 let isPairPane = (workspace.bonsplitController.pairZoomPanes?.first == paneId || workspace.bonsplitController.pairZoomPanes?.second == paneId)
                 let isSelected = (workspace.bonsplitController.selectedTab(inPane: paneId).flatMap { workspace.panelIdFromSurfaceId($0.id) } == context.surfaceId)
-                let target: DesignFocusRouting.Target = (isPairPane && isSelected) ? .pairTabNavigated : .hiddenTabNavigated
+                var target: DesignFocusRouting.Target = (isPairPane && isSelected) ? .pairTabNavigated : .hiddenTabNavigated
+                // cmux-rbf #cm-126.12: an Agent Pane keeps any address in cmux
+                let panel = context.browserPanel
+                if AgentPaneMark.isAgentPaneKind(owner: panel.ownerTerminalSurfaceId, kind: panel.ownedKind) { target = .agentPaneNavigated }
                 let outcome = DesignFocusRouting.decide(
                     url: targetNavURL,
                     showsAddressBar: context.browserPanel.isOmnibarVisible,

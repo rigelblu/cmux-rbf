@@ -817,6 +817,7 @@ struct BrowserPanelView: View {
 #endif
             setAddressBarFocused(false, reason: "webView.clickIntent")
         }
+        if let workspace = owningWorkspace { workspace.recordLastTomWasInPage(panel.id, event: workspace.focusIntentEvent()) } // cmux-rbf #cm-126.12
         if !isFocused {
             onRequestPanelFocus()
         }

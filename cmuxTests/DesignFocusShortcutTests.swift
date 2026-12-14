@@ -170,6 +170,26 @@ struct DesignFocusShortcutTests {
         #expect(!workspace.isDesignFocusActive)
     }
 
+    // cmux-rbf #cm-126.12
+    @Test("canToggleDesignFocus is true from the terminal and from the Agent Pane when there is an Agent Pane and no Figma page")
+    @MainActor
+    func canToggleDesignFocusWithAnAgentPaneAndNoFigmaPage() throws {
+        _ = NSApplication.shared
+        let workspace = Workspace()
+        defer { workspace.teardownAllPanels() }
+        let terminalId = try #require(workspace.focusedPanelId)
+        let terminal = try #require(workspace.terminalPanel(for: terminalId))
+        terminal.adoptStableSurfaceId(UUID())
+        let outie = try #require(workspace.openAgentPane(
+            beside: terminalId, url: URL(string: "https://127.0.0.1:9/outie")!, owner: terminal.stableSurfaceId
+        ))
+
+        workspace.focusPanel(terminalId)
+        #expect(workspace.canToggleDesignFocus, "from the terminal")
+        workspace.focusPanel(outie.id)
+        #expect(workspace.canToggleDesignFocus, "from the Agent Pane")
+    }
+
     @Test("toggleDesignFocusTogglesActiveState: workspace enters and leaves design focus")
     @MainActor
     func toggleDesignFocusTogglesActiveState() throws {

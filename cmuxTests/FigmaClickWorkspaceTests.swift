@@ -1,5 +1,7 @@
 import AppKit
+import Bonsplit
 import CmuxBrowser
+import CmuxPanes
 import CmuxSettings
 import Foundation
 import Testing
@@ -511,6 +513,429 @@ struct FigmaClickWorkspaceTests {
             let before = store.read().generation
             #expect(f.click("\(key)/name?node-id=12-2"))
             #expect(store.read().generation != before)
+        }
+    }
+}
+
+// cmux-rbf #cm-126.12: Design Focus takes the Agent Pane (Scenario 174, the entrances Tom uses). While the Agent Pane shows,
+// his Figma page takes its place; the Agent Pane is never covered. Tests enter through `enterOutiePair`, the key's path.
+extension FigmaClickWorkspaceTests {
+
+    private typealias Panes = (terminal: PaneID, outie: PaneID)
+
+    @MainActor
+    private final class ExternalOpens { var urls: [URL] = [] }
+
+    /// The default-browser recorder for the length of `body`.
+    private func withExternalOpens(_ body: (ExternalOpens) throws -> Void) rethrows {
+        let opens = ExternalOpens()
+        let previous = Workspace.designFocusExternalOpen
+        Workspace.designFocusExternalOpen = DefaultBrowserOpenAction { url in
+            opens.urls.append(url)
+            return true
+        }
+        defer { Workspace.designFocusExternalOpen = previous }
+        try body(opens)
+    }
+
+    private func stableId(_ f: Fixture) throws -> UUID {
+        try #require(f.workspace.terminalPanel(for: f.terminalId)).stableSurfaceId
+    }
+
+    /// The terminal's Agent Pane, to its right, as `show` makes it.
+    private func addOutie(_ f: Fixture) throws -> BrowserPanel {
+        let terminal = try #require(f.workspace.terminalPanel(for: f.terminalId))
+        terminal.adoptStableSurfaceId(UUID())
+        return try #require(f.workspace.openAgentPane(
+            beside: f.terminalId, url: URL(string: "https://example.org/one")!, owner: terminal.stableSurfaceId
+        ))
+    }
+
+    @discardableResult
+    private func enterOutiePair(_ f: Fixture, _ outie: BrowserPanel) throws -> Panes {
+        let terminalPane = try #require(f.workspace.paneId(forPanelId: f.terminalId))
+        let outiePane = try #require(f.workspace.paneId(forPanelId: outie.id))
+        // The key from the outie: a focused page wins the pick, so a Figma tab elsewhere can't take the pair.
+        f.workspace.focusPanel(outie.id)
+        _ = f.workspace.toggleDesignFocus()
+        f.workspace.focusPanel(f.terminalId)
+        try #require(f.workspace.bonsplitController.pairZoomPanes?.first == terminalPane)
+        try #require(f.workspace.bonsplitController.pairZoomPanes?.second == outiePane)
+        return (terminalPane, outiePane)
+    }
+
+    /// Ask for a rig that is right before asking for a fault: the mode is on the terminal and its outie.
+    private func requirePair(_ f: Fixture, _ panes: Panes) throws {
+        try #require(f.workspace.bonsplitController.pairZoomPanes?.first == panes.terminal)
+        try #require(f.workspace.bonsplitController.pairZoomPanes?.second == panes.outie)
+    }
+
+    /// The page he opened is in the second pane with his keyboard, the mode is on, the outie's pane is as it was.
+    @discardableResult
+    private func expectTookTheOutiesPlace(_ f: Fixture, before: Set<UUID>, owner: UUID?, _ panes: Panes) throws -> BrowserPanel {
+        let created = f.workspace.panels.values.compactMap { $0 as? BrowserPanel }.first { !before.contains($0.id) }
+        let figma = try #require(created, "no Figma page was made")
+        let controller = f.workspace.bonsplitController
+        #expect(f.workspace.isDesignFocusActive, "the mode ended")
+        #expect(controller.pairZoomPanes?.first == panes.terminal)
+        #expect(controller.pairZoomPanes?.second == f.workspace.paneId(forPanelId: figma.id), "the pair's second pane isn't the new page's")
+        #expect(f.workspace.focusedPanelId == figma.id, "the keyboard isn't in the page")
+        #expect(controller.tabs(inPane: panes.outie).count == 1, "the outie's pane holds \(controller.tabs(inPane: panes.outie).count) tabs")
+        #expect(figma.ownerTerminalSurfaceId == owner, "the page's owner is \(String(describing: figma.ownerTerminalSurfaceId)), not \(String(describing: owner))")
+        return figma
+    }
+
+    @Test("174 a Figma link clicked in the terminal takes the outie's place: the mode stays, the page has the keyboard, the outie's pane keeps one tab")
+    func clickInTheTerminalWhileTheOutieShowsTakesItsPlace() throws {
+        try withFixture { f in
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+            let before = f.browserPanelIds
+
+            #expect(f.click("https://www.figma.com/design/NEW/name"))
+
+            try expectTookTheOutiesPlace(f, before: before, owner: try stableId(f), panes)
+        }
+    }
+
+    @Test("174 the palette's New Tab (Figma) takes the outie's place the same way")
+    func paletteFigmaRowWhileTheOutieShowsTakesItsPlace() throws {
+        try withFixture { f in
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+            let before = f.browserPanelIds
+
+            let made = f.workspace.openFigmaTabInFocusedPane(defaults: f.defaults, openExternally: { _ in })
+
+            #expect(made != nil)
+            try expectTookTheOutiesPlace(f, before: before, owner: nil, panes)
+        }
+    }
+
+    @Test("174 when the mode can't be entered again, the Figma page he asked for stays in front with the keyboard")
+    func paletteFigmaRowWithNoRoomToEnterAgainLeavesThePageInFront() throws {
+        try withFixture { f in
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+            let controller = f.workspace.bonsplitController
+            // His terminal's pane is 190 pt wide, as in the app: half of it is under Bonsplit's 100 pt minimum.
+            controller.setContainerFrame(CGRect(x: 0, y: 0, width: 400, height: 1000))
+            let before = f.browserPanelIds
+
+            let made = try #require(f.workspace.openFigmaTabInFocusedPane(defaults: f.defaults, openExternally: { _ in }))
+
+            #expect(!f.browserPanelIds.subtracting(before).isEmpty, "no page was made")
+            #expect(!f.workspace.isDesignFocusActive, "the rig had room: entering again worked")
+            let pane = try #require(f.workspace.paneId(forPanelId: made.id))
+            let tab = try #require(f.workspace.surfaceIdFromPanelId(made.id))
+            #expect(controller.selectedTab(inPane: pane)?.id == tab, "the page he asked for is behind another tab")
+            #expect(f.workspace.focusedPanelId == made.id, "the keyboard is not in the page he asked for")
+            #expect(made.lastInAt != nil, "opening it was his own act")
+        }
+    }
+
+    @Test("174 a link with a frame to a file already open in another pane moves that pane into the pair, and adds none")
+    func clickOnAFileOpenElsewhereWhileTheOutieShows() throws {
+        try withFixture { f in
+            let existing = try f.addBrowser("\(key)/old-name")
+            let existingPane = try #require(f.workspace.paneId(forPanelId: existing.id))
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+            let panels = f.panelCount
+
+            #expect(f.click("\(key)/new-name?node-id=12-2"))
+
+            let controller = f.workspace.bonsplitController
+            #expect(f.workspace.isDesignFocusActive)
+            #expect(controller.pairZoomPanes?.first == panes.terminal)
+            #expect(controller.pairZoomPanes?.second == existingPane)
+            #expect(f.workspace.focusedPanelId == existing.id)
+            #expect(existing.ownerTerminalSurfaceId == (try stableId(f)), "the clicked terminal is not the page's owner")
+            #expect(controller.tabs(inPane: panes.outie).count == 1)
+            #expect(controller.pairShowsDesignControls, "the Figma page that took the pair has no design controls")
+            #expect(existing.lastInAt != nil, "opening the page was his own act, and it has no last-in time")
+            #expect(f.panelCount == panels)
+        }
+    }
+
+    @Test("174 a link with no frame to a file already open in another pane brings that pane into the pair")
+    func clickOnAFileWithNoFrameOpenElsewhereWhileTheOutieShows() throws {
+        try withFixture { f in
+            let existing = try f.addBrowser("\(key)/old-name")
+            let existingPane = try #require(f.workspace.paneId(forPanelId: existing.id))
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+
+            #expect(f.click("\(key)/new-name"))
+
+            let controller = f.workspace.bonsplitController
+            #expect(f.workspace.isDesignFocusActive)
+            #expect(controller.pairZoomPanes?.first == panes.terminal)
+            #expect(controller.pairZoomPanes?.second == existingPane)
+            #expect(f.workspace.focusedPanelId == existing.id)
+            #expect(existing.ownerTerminalSurfaceId == (try stableId(f)), "the clicked terminal is not the page's owner")
+            #expect(controller.tabs(inPane: panes.outie).count == 1)
+            #expect(controller.pairShowsDesignControls, "the Figma page that took the pair has no design controls")
+            #expect(existing.lastInAt != nil, "opening the page was his own act, and it has no last-in time")
+        }
+    }
+
+    @Test("174 a link to a file that is a tab behind the terminal, with a frame or without, brings it beside the terminal as the pair's second pane")
+    func clickOnAFileBehindTheTerminalWhileTheOutieShows() throws {
+        for link in ["\(key)/new-name", "\(key)/new-name?node-id=12-2"] { // the one with a frame takes the move route
+            try withFixture { f in
+                let terminalPane = try #require(f.workspace.paneId(forPanelId: f.terminalId))
+                let behind = try #require(f.workspace.newBrowserSurface(
+                    inPane: terminalPane, url: URL(string: "\(key)/old-name"), focus: false,
+                    allowsExternalBrowserFallback: false, chromeVisibility: BrowserChromeVisibility(omnibarVisible: false)
+                ))
+                let behindTab = try #require(f.workspace.surfaceIdFromPanelId(behind.id))
+                let terminalTab = try #require(f.workspace.surfaceIdFromPanelId(f.terminalId))
+                f.workspace.bonsplitController.selectTab(terminalTab)
+                let outie = try addOutie(f)
+                let panes = try enterOutiePair(f, outie)
+                try requirePair(f, panes)
+
+                #expect(f.click(link), "\(link)")
+
+                let controller = f.workspace.bonsplitController
+                #expect(f.workspace.isDesignFocusActive)
+                let second = controller.pairZoomPanes?.second
+                #expect(second != nil && second != panes.terminal && second != panes.outie, "the pair's second pane isn't a pane of the file's own")
+                if let second { #expect(controller.selectedTab(inPane: second)?.id == behindTab) }
+                #expect(controller.selectedTab(inPane: panes.terminal)?.id == terminalTab)
+                #expect(f.workspace.focusedPanelId == behind.id)
+                #expect(behind.ownerTerminalSurfaceId == (try stableId(f)), "the clicked terminal is not the page's owner")
+                #expect(controller.tabs(inPane: panes.outie).count == 1)
+            }
+        }
+    }
+
+    @Test("174 with the terminal zoomed inside the mode, a clicked Figma link still takes the outie's place")
+    func clickWithTheTerminalZoomedInsideTheMode() throws {
+        try withFixture { f in
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+            #expect(f.workspace.bonsplitController.togglePaneZoom(inPane: panes.terminal))
+            try #require(f.workspace.bonsplitController.zoomedPaneId == panes.terminal)
+            let before = f.browserPanelIds
+
+            #expect(f.click("https://www.figma.com/design/NEW/name"))
+
+            try expectTookTheOutiesPlace(f, before: before, owner: try stableId(f), panes)
+        }
+    }
+
+    @Test("174 an arrangement he chose and an edge he dragged are kept when the page takes the outie's place")
+    func clickKeepsTheArrangementAndTheEdge() throws {
+        try withFixture { f in
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+            let controller = f.workspace.bonsplitController
+            f.workspace.updateDesignFocusOrientationIfNeeded(areaSize: CGSize(width: 1800, height: 1000))
+            try #require(controller.pairZoomOrientation == .horizontal)
+            try #require(f.workspace.flipDesignFocusLayout(requestBoardLayout: { _ in }))
+            try #require(controller.pairZoomOrientation == .vertical)
+            try #require(controller.setPairZoomDividerPosition(0.3))
+            let before = f.browserPanelIds
+
+            #expect(f.click("https://www.figma.com/design/NEW/name"))
+
+            try expectTookTheOutiesPlace(f, before: before, owner: try stableId(f), panes)
+            #expect(controller.pairZoomOrientation == .vertical, "the arrangement was lost")
+            #expect(abs((controller.pairZoomDividerPosition ?? 0) - 0.3) < 0.01, "the edge moved to \(String(describing: controller.pairZoomDividerPosition))")
+        }
+    }
+
+    @Test("174 the palette row run in an outie the mode moved to a pane of its own makes its page in a pane that exists and shows")
+    func paletteRowFromAnOutieTheModeMovedToAPaneOfItsOwn() throws {
+        try withFixture { f in
+            let outie = try addOutie(f)
+            let terminalPane = try #require(f.workspace.paneId(forPanelId: f.terminalId))
+            #expect(f.workspace.moveSurface(panelId: outie.id, toPane: terminalPane, focus: false))
+            let terminalTab = try #require(f.workspace.surfaceIdFromPanelId(f.terminalId))
+            f.workspace.bonsplitController.selectTab(terminalTab)
+            f.workspace.focusPanel(f.terminalId)
+            guard f.workspace.toggleDesignFocus() else {
+                Issue.record("the key refused with the outie behind its terminal: the picker sees no Figma tab")
+                return
+            }
+            f.workspace.focusPanel(outie.id)
+            let before = f.browserPanelIds
+
+            let made = f.workspace.openFigmaTabInFocusedPane(defaults: f.defaults, openExternally: { _ in })
+
+            let figma = try #require(made)
+            #expect(!before.contains(figma.id))
+            let figmaPane = try #require(f.workspace.paneId(forPanelId: figma.id))
+            let controller = f.workspace.bonsplitController
+            #expect(controller.allPaneIds.contains(figmaPane), "the page's pane doesn't exist")
+            #expect(f.workspace.isDesignFocusActive)
+            #expect(controller.pairZoomPanes?.second == figmaPane)
+            #expect(controller.selectedTab(inPane: figmaPane)?.id == f.workspace.surfaceIdFromPanelId(figma.id))
+            #expect(f.workspace.focusedPanelId == figma.id)
+        }
+    }
+
+    @Test("174 with two agents as tabs of one pane, the other in front, the palette row's page keeps the pair's agent, and no owner is stored")
+    func twoAgentsAsTabsKeepTheAgentTheyHad() throws {
+        try withFixture { f in
+            let outie = try addOutie(f)
+            let terminalPane = try #require(f.workspace.paneId(forPanelId: f.terminalId))
+            let outiePane = try #require(f.workspace.paneId(forPanelId: outie.id))
+            let other = try #require(f.workspace.newTerminalSurface(inPane: terminalPane, focus: false))
+            other.adoptStableSurfaceId(UUID())
+            let controller = f.workspace.bonsplitController
+            let tabA = try #require(f.workspace.surfaceIdFromPanelId(f.terminalId))
+            let tabOther = try #require(f.workspace.surfaceIdFromPanelId(other.id))
+            controller.selectTab(tabOther)
+            try #require(controller.selectedTab(inPane: terminalPane)?.id == tabOther)
+            f.workspace.focusPanel(outie.id)
+            try #require(f.workspace.toggleDesignFocus())
+            try #require(f.workspace.isDesignFocusActive)
+            try requirePair(f, (terminalPane, outiePane))
+            try #require(controller.selectedTab(inPane: terminalPane)?.id == tabA)
+            let before = f.browserPanelIds
+
+            let made = f.workspace.openFigmaTabInFocusedPane(defaults: f.defaults, openExternally: { _ in })
+
+            #expect(made != nil)
+            try expectTookTheOutiesPlace(f, before: before, owner: nil, (terminalPane, outiePane))
+            #expect(controller.selectedTab(inPane: terminalPane)?.id == tabA, "the pair's terminal isn't the agent it had")
+        }
+    }
+
+    @Test("174 a link the address policy refuses leaves him in the mode on his agent and its outie, and sends nothing to the recorder (a control)")
+    func addressPolicyRefusalLeavesTheModeAlone() throws {
+        try withFixture { f in
+            try withExternalOpens { opens in
+                let outie = try addOutie(f)
+                let panes = try enterOutiePair(f, outie)
+                try requirePair(f, panes)
+                f.defaults.set("example.com", forKey: BrowserURLAllowlistPolicy.userDefaultsKey)
+                let panels = f.panelCount
+
+                #expect(!f.click("\(key)/name"))
+
+                #expect(f.workspace.isDesignFocusActive)
+                #expect(f.workspace.bonsplitController.pairZoomPanes?.first == panes.terminal)
+                #expect(f.workspace.bonsplitController.pairZoomPanes?.second == panes.outie)
+                #expect(f.panelCount == panels)
+                #expect(opens.urls.isEmpty, "the recorder got \(opens.urls)")
+            }
+        }
+    }
+
+    @Test("174 the palette row's address refused by the policy leaves the mode alone, as today (a control)")
+    func paletteAddressPolicyRefusalLeavesTheModeAlone() throws {
+        try withFixture { f in
+            try withExternalOpens { opens in
+                let outie = try addOutie(f)
+                let panes = try enterOutiePair(f, outie)
+                try requirePair(f, panes)
+                f.defaults.set("example.com", forKey: BrowserURLAllowlistPolicy.userDefaultsKey)
+                var handedOver: [URL] = []
+
+                let made = f.workspace.newFigmaSurface(
+                    inPane: panes.terminal, defaults: f.defaults, openExternally: { handedOver.append($0) }
+                )
+
+                #expect(made == nil)
+                #expect(handedOver == [Workspace.figmaRecentFilesURL])
+                #expect(f.workspace.isDesignFocusActive)
+                #expect(f.workspace.bonsplitController.pairZoomPanes?.first == panes.terminal)
+                #expect(f.workspace.bonsplitController.pairZoomPanes?.second == panes.outie)
+                #expect(opens.urls.isEmpty, "the recorder got \(opens.urls)")
+            }
+        }
+    }
+
+    @Test("176 the hover row's design controls: off on an Agent Pane, on after a Figma link takes its place, on when the pair is entered on a Figma pane")
+    func pairShowsDesignControlsFollowsTheSecondSide() throws {
+        try withFixture { f in
+            let controller = f.workspace.bonsplitController
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+            #expect(!controller.pairShowsDesignControls, "the row draws Figma's controls over an Agent Pane")
+            let before = f.browserPanelIds
+
+            #expect(f.click("https://www.figma.com/design/NEW/name"))
+
+            let figma = try expectTookTheOutiesPlace(f, before: before, owner: try stableId(f), panes)
+            #expect(controller.pairShowsDesignControls, "the Figma page that took its place has no controls")
+            // Leave and enter on the Figma page itself.
+            #expect(f.workspace.toggleDesignFocus())
+            try #require(!f.workspace.isDesignFocusActive)
+            f.workspace.focusPanel(figma.id)
+            try #require(f.workspace.toggleDesignFocus())
+            #expect(controller.pairShowsDesignControls)
+            // And back to an Agent Pane: entering on it turns the controls off again.
+            #expect(f.workspace.toggleDesignFocus())
+            f.workspace.focusPanel(outie.id)
+            try #require(f.workspace.toggleDesignFocus())
+            #expect(controller.pairZoomPanes?.second == panes.outie)
+            #expect(!controller.pairShowsDesignControls)
+        }
+    }
+
+    @Test("174 with no room to split, the click opens nothing by itself: the link reaches his default browser once, and the mode stays on his agent and its outie")
+    func noRoomToSplitLeavesTheModeAlone() throws {
+        try withFixture { f in
+            try withExternalOpens { opens in
+                let outie = try addOutie(f)
+                let panes = try enterOutiePair(f, outie)
+                try requirePair(f, panes)
+                f.workspace.bonsplitController.setContainerFrame(CGRect(x: 0, y: 0, width: 100, height: 100))
+                let verdict = f.workspace.splitSpaceVerdict(splittingPanel: f.terminalId, orientation: .horizontal)
+                try #require(verdict != .fits && verdict != .fitsAfterEqualizingRun, "the rig has room to split: \(verdict)")
+                let panels = f.panelCount
+                let link = "https://www.figma.com/design/NEW/name"
+
+                // The real entrance: a link clicked in the terminal. Its caller goes on when the Figma route says no.
+                _ = f.workspace.openTerminalBrowserLink(url: URL(string: link)!, sourcePanelId: f.terminalId)
+
+                #expect(opens.urls == [URL(string: link)!], "the recorder got \(opens.urls)")
+                #expect(f.workspace.isDesignFocusActive)
+                #expect(f.workspace.bonsplitController.pairZoomPanes?.first == panes.terminal)
+                #expect(f.workspace.bonsplitController.pairZoomPanes?.second == panes.outie)
+                #expect(f.workspace.bonsplitController.tabs(inPane: panes.outie).count == 1, "the page covers the outie")
+                #expect(f.panelCount == panels)
+            }
+        }
+    }
+
+    @Test("174 a chosen arrangement that equals the automatic one is still chosen after a page takes the outie's place")
+    func clickKeepsAChosenArrangementThatEqualsTheAutomaticOne() throws {
+        try withFixture { f in
+            let controller = f.workspace.bonsplitController
+            controller.setContainerFrame(CGRect(x: 0, y: 0, width: 1800, height: 1000))
+            let outie = try addOutie(f)
+            let panes = try enterOutiePair(f, outie)
+            try requirePair(f, panes)
+            f.workspace.updateDesignFocusOrientationIfNeeded(areaSize: CGSize(width: 1800, height: 1000))
+            try #require(controller.pairZoomOrientation == .horizontal)
+            // Flip twice: he chose, and the choice is the arrangement the area gives anyway.
+            try #require(f.workspace.flipDesignFocusLayout(requestBoardLayout: { _ in }))
+            try #require(f.workspace.flipDesignFocusLayout(requestBoardLayout: { _ in }))
+            try #require(controller.pairZoomOrientation == .horizontal)
+            try #require(f.workspace.isDesignFocusOrientationPinned)
+            let before = f.browserPanelIds
+
+            #expect(f.click("https://www.figma.com/design/NEW/name"))
+
+            try expectTookTheOutiesPlace(f, before: before, owner: try stableId(f), panes)
+            #expect(f.workspace.isDesignFocusOrientationPinned, "his choice was forgotten")
+            // A tall area would turn an automatic arrangement; a chosen one stays.
+            f.workspace.updateDesignFocusOrientationIfNeeded(areaSize: CGSize(width: 500, height: 1000))
+            #expect(controller.pairZoomOrientation == .horizontal, "the pair turned to \(String(describing: controller.pairZoomOrientation))")
         }
     }
 }
