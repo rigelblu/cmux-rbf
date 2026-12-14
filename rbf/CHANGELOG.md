@@ -6,6 +6,15 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.36.3 (2026-12-13) — #cm-126.12
+
+*Press ⌥⇧⌘↩ in your agent's terminal or its outie to see only those two. Its posts show there as they come.*
+
+The fork's version moves from v0.36.2 to v0.36.3. `#cm-128.25` (get a finished-turn notification and sidebar state update when an Antigravity turn ends) is in this build too, included but not verified in this release; it gets its changelog line when `#cm-128` releases.
+
+## 🟠⋯ Changed for End Users
+- 2026-12-13 - feat | see only my agent and its Agent Pane when I focus on them, the way Design Focus shows me my agent and its Figma pane (#cm-126.12). Design Focus (⌥⇧⌘↩) now pairs a terminal with its Agent Pane too, and the same key puts your panes back. While you're in it on the Agent Pane, the agent's posts show at once instead of waiting. When the agent has both a Figma pane and an Agent Pane, the key shows the one you were last in; until you've been in either since cmux opened, it shows the nearest. A Figma link you click takes the Agent Pane's place, and posts wait again until you're back on it. A Figma file your agent opens lands out of sight
+
 # 🔵⋯ v0.36.2 (2026-12-11) — #cm-126.34
 
 *Keep a part of your outie as a private claude.ai artifact that outlives Clear and a closed pane, starting from a Record button in its list.*
