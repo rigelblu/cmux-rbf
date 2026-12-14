@@ -2,8 +2,14 @@
 
 # Publish this project's rb-drive CONTENTS into a public share (.rb-drive-public-share/)
 # with rsync, withholding VCS internals and credential-shaped files so no secret can ride
-# along to a public folder. Documents are shared deliberately; only secrets are withheld.
+# along to a public folder, every folder marked private, and every evidence-* folder.
+# Documents are shared deliberately; secrets, private folders and evidence are withheld.
 # The destination must be a pre-created symlink to your public share location.
+#
+# Mark a folder private by putting an empty file named .private in it:
+#   touch rb-drive/projects/v0.x/research/tom-notes/.private
+# The folder and everything under it stay out of the share, and a copy an earlier sync
+# already published is removed on the next run.
 #
 # For a private, secrets-and-all backup instead, use sync-rb-drive.sh.
 
@@ -33,8 +39,10 @@ usage() {
   cat <<'USAGE'
 Usage: rbf/scripts/sync-rb-drive-public.sh [--dry-run]
 
-Publish rb-drive contents (.agents/, projects/) into .rb-drive-public-share/ with rsync.
-VCS internals and credential-shaped files are excluded; documents are shared deliberately.
+Publish rb-drive contents (agents/, projects/) into .rb-drive-public-share/ with rsync.
+VCS internals, credential-shaped files, evidence-* folders and folders holding a .private
+file are excluded, and removed from the share if an earlier sync published them;
+documents are shared deliberately.
 
 Options:
   -n, --dry-run  Show what rsync would change, without writing or deleting.
@@ -65,27 +73,6 @@ done
 [ -d "${product_root}/rb-drive/projects" ] \
   || fail "rb-drive/projects not found — refusing to mirror a missing or empty source with --delete"
 
-# -L follows symlinks, so a symlink inside the store pointing at the store — or at any
-# ancestor of it — makes rsync copy the store into itself, one nesting level per pass,
-# without bound. --max-delete cannot catch this: it guards deletions, and this only adds.
-# Hit on the private mirror 2026-09-18 (see sync-rb-drive.sh): ~30 levels and 12 GB from a
-# 381 MB store, and a dry-run reporting 1.28 million entries, which reads like a first sync.
-# Worse here than there — this destination is a public share.
-src_real="$(cd "${product_root}/rb-drive" && pwd -P)"
-loop=""
-while IFS= read -r link; do
-  [ -n "$link" ] || continue
-  target="$(cd "$(dirname "$link")" 2>/dev/null && cd "$(readlink "$link")" 2>/dev/null && pwd -P)" || continue
-  [ -n "$target" ] || continue
-  # Fires when the link resolves to the store itself, or to any ancestor of it.
-  if [ "$src_real" = "$target" ] || [ "${src_real#"$target"/}" != "$src_real" ]; then
-    loop="${loop}  ${link} -> ${target}
-"
-  fi
-done < <(find -H "$src_real" -type l 2>/dev/null)
-[ -z "$loop" ] || fail "symlink loops back into the store — rsync -L would recurse forever:
-${loop}Remove the link (plain rm is interactive here, use rm -f) and re-run."
-
 # -L dereferences symlinks so the share holds real files; --delete mirrors the source
 # exactly; --max-delete is the runaway-deletion backstop to the sentinel above.
 # The array stays non-empty so "${rsync_opts[@]}" is safe under set -u on bash 3.2.
@@ -95,21 +82,65 @@ if [ "$dry_run" = true ]; then
 fi
 
 # Patterns withheld from the public share: VCS internals plus credential-shaped files,
-# so a stray secret in rb-drive can never ride along to a public folder. This withholds
-# only secrets, never documents — content is shared deliberately.
+# so a stray secret in rb-drive can never ride along to a public folder, and evidence
+# folders. Documents are never withheld — content is shared deliberately.
 public_excludes=(
   --exclude='.git' --exclude='.jj'
   --exclude='.env*' --exclude='.netrc'
   --exclude='*.pem' --exclude='*.key' --exclude='*.p12' --exclude='*.pfx'
   --exclude='id_rsa*' --exclude='id_dsa*' --exclude='id_ecdsa*' --exclude='id_ed25519*'
   --exclude='*credential*' --exclude='*.keychain*'
+  # Evidence folders (06_plan-execute/evidence-<id>/): screenshots, logs and transcripts
+  # kept as proof, not written to be shared.
+  --exclude='evidence-*/'
 )
 rsync_opts+=("${public_excludes[@]}")
 
-# Trailing slash on src: rsync copies the CONTENTS, so .agents/ and projects/ land directly
+# Trailing slash on src: rsync copies the CONTENTS, so agents/ and projects/ land directly
 # at the share root (no rb-drive/ level) for easy public browsing.
 dest="${product_root}/.rb-drive-public-share/"
 src="${product_root}/rb-drive/"
+
+# Symlink loops: -L follows symlinks, so a link that points at the folder holding it, or at
+# any folder above it, makes rsync copy that folder into itself, one level per pass, without
+# bound. --max-delete can't catch it: it guards deletions, and this only adds. On 2026-09-18
+# a link back to the store made ~30 levels and 12 GB from a 381 MB store (cmux-rbf's private
+# mirror). Here a loop would also publish private folders under looped paths, which the
+# anchored .private excludes below don't match. Not checked: links inside a folder that is
+# itself reached through a link, and two links that point at each other.
+src_real="$(cd "${src%/}" && pwd -P)"
+loop=""
+while IFS= read -r link; do
+  [ -n "$link" ] || continue
+  link_dir="$(cd "$(dirname "$link")" 2>/dev/null && pwd -P)" || continue
+  target="$(cd "$link_dir" 2>/dev/null && cd "$(readlink "$link")" 2>/dev/null && pwd -P)" || continue
+  # A loop: the target is the link's own folder, or a folder above it.
+  if [ "$link_dir" = "$target" ] || [ "${link_dir#"$target"/}" != "$link_dir" ]; then
+    loop="${loop}  ${link} -> ${target}
+"
+  fi
+done < <(find -H "$src_real" -type l 2>/dev/null)
+[ -z "$loop" ] || fail "a symlink loops back on itself — rsync -L would copy it forever:
+${loop}Remove the link (plain rm is interactive here, use rm -f) and re-run."
+
+# Folders marked private: each one holding a .private file is excluded, anchored at the
+# share root. find -L follows symlinks the way rsync -L does, so a private folder reached
+# through a link is still found. If the search fails, refuse to publish: a folder we
+# couldn't check might be private.
+markers="$(find -L "${src%/}" -name .private -type f)" \
+  || fail "couldn't search rb-drive for .private marks — refusing to publish what might be private"
+while IFS= read -r marker; do
+  [ -n "$marker" ] || continue
+  rel="${marker#"${src%/}/"}"
+  rel="${rel%/.private}"
+  [ "$rel" != ".private" ] || fail "rb-drive itself is marked private (${marker}) — nothing to publish"
+  echo "withheld, marked private: ${rel}/"
+  rsync_opts+=("--exclude=/${rel}/")
+done <<< "$markers"
+
+# Also delete excluded paths already in the share, so a folder marked private after it was
+# published, or a secret that slipped in before its pattern existed, leaves on the next run.
+rsync_opts+=(--delete-excluded)
 
 # Require the destination to be a pre-created symlink (to the public share folder); otherwise
 # rsync would silently mirror into a local, gitignored dir that never reaches the share.
