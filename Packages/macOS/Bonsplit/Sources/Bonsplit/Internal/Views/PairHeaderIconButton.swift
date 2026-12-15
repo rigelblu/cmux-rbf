@@ -10,8 +10,10 @@ struct PairHeaderIconButton: NSViewRepresentable {
     let appearance: BonsplitConfiguration.Appearance
     let iconScale: CGFloat
     let onPress: () -> Void
+    /// cmux-rbf #cm-73.30: when set, called with the button instead of `onPress`, so a menu can open beside it.
+    var onPressFrom: (@MainActor (NSView) -> Void)?
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPress: onPress) }
+    func makeCoordinator() -> Coordinator { Coordinator(onPress: onPress, onPressFrom: onPressFrom) }
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton()
@@ -26,6 +28,7 @@ struct PairHeaderIconButton: NSViewRepresentable {
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.onPress = onPress
+        context.coordinator.onPressFrom = onPressFrom
         apply(to: button)
     }
 
@@ -41,7 +44,13 @@ struct PairHeaderIconButton: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject {
         var onPress: () -> Void
-        init(onPress: @escaping () -> Void) { self.onPress = onPress }
-        @objc func press() { onPress() }
+        var onPressFrom: (@MainActor (NSView) -> Void)?
+        init(onPress: @escaping () -> Void, onPressFrom: ((NSView) -> Void)?) {
+            self.onPress = onPress
+            self.onPressFrom = onPressFrom
+        }
+        @objc func press(_ sender: NSButton) {
+            if let onPressFrom { onPressFrom(sender) } else { onPress() }
+        }
     }
 }

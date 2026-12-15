@@ -22,8 +22,13 @@ struct SurfaceCaptionView: View {
     let onZoomToggle: () -> Void
     let onContextAction: (TabContextAction) -> Void
     let onMoveDestination: (String) -> Void
+    /// cmux-rbf #cm-73.30: a limit on the drawn width while the hover row has no room beside the name; `nil` draws it whole.
+    var widthLimit: CGFloat?
+    /// cmux-rbf #cm-73.30: false draws no unseen copy, for a caption whose hover row never needs its extent.
+    var reportsExtent = true
 
     @State private var isHovered = false
+    @State private var measure: PairHeaderOverflow.CaptionMeasure?
     @State private var isCloseHovered = false
     @State private var isZoomHovered = false
     @State private var isAudioHovered = false
@@ -39,13 +44,18 @@ struct SurfaceCaptionView: View {
         content
             .padding(.horizontal, TabBarMetrics.tabHorizontalPadding)
             .frame(
-                minWidth: TabItemStyling.tabWidthRange(for: appearance).lowerBound,
-                maxWidth: TabItemStyling.tabWidthRange(for: appearance).upperBound,
+                minWidth: limitedFrameWidth == nil ? TabItemStyling.tabWidthRange(for: appearance).lowerBound : nil,
+                maxWidth: limitedFrameWidth == nil ? TabItemStyling.tabWidthRange(for: appearance).upperBound : nil,
                 minHeight: captionHeight,
                 maxHeight: captionHeight,
                 alignment: .leading
             )
+            .frame(width: limitedFrameWidth, alignment: .leading) // cmux-rbf #cm-73.30
             .fixedSize(horizontal: true, vertical: false)
+            .background { if reportsExtent { measuringCopy } } // cmux-rbf #cm-73.30
+            .onPreferenceChange(SurfaceCaptionMeasureKey.self) { value in
+                if measure != value { measure = value }
+            }
             .contentShape(Rectangle().inset(by: -BonsplitTabItemHitTesting.horizontalSlop))
             .background(MiddleClickMonitorView(onMiddleClick: {
                 guard allowsClose, !tab.isPinned else { return }
@@ -101,10 +111,64 @@ struct SurfaceCaptionView: View {
             .safeHelp(tab.title)
     }
 
-    private var content: some View {
+    /// The frame's width once the drawing is limited: the limit plus the insets around it at its natural size.
+    private var limitedFrameWidth: CGFloat? {
+        guard let widthLimit, let measure else { return nil }
+        return PairHeaderOverflow.narrowedFrameWidth(limit: widthLimit, measure: measure)
+    }
+
+    /// cmux-rbf #cm-73.30: the caption at its natural size, unseen, so what it reports never depends on the limit or
+    /// the slide it is given: a layout fed the limited caption's numbers would drop the limit and the two would alternate.
+    private var measuringCopy: some View {
+        content(measuring: true)
+            .padding(.horizontal, TabBarMetrics.tabHorizontalPadding)
+            .frame(
+                minWidth: TabItemStyling.tabWidthRange(for: appearance).lowerBound,
+                maxWidth: TabItemStyling.tabWidthRange(for: appearance).upperBound,
+                minHeight: captionHeight,
+                maxHeight: captionHeight,
+                alignment: .leading
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .backgroundPreferenceValue(SurfaceCaptionRowWidthKey.self) { rowWidth in
+                GeometryReader { geometry in
+                    Color.clear.preference(
+                        key: SurfaceCaptionMeasureKey.self, value: measured(rowWidth: rowWidth, frameWidth: geometry.size.width)
+                    )
+                }
+            }
+            .opacity(0)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+
+    /// Sizes only: the unseen copy's positions move with the slide it sits inside, its sizes don't.
+    private func measured(rowWidth: CGFloat?, frameWidth: CGFloat) -> PairHeaderOverflow.CaptionMeasure? {
+        guard let rowWidth else { return nil }
+        // The mark draws centred in the icon's frame; every other icon is taken to fill it.
+        let iconInset = tab.iconAsset != nil && !tab.isLoading && tab.iconImageData == nil
+            ? max(0, (scaledIconSize - compactMarkSize) / 2) : 0
+        // The close button draws in the slot while the pointer is on the caption, so an unpinned closable caption counts it.
+        let slotDraws = tab.isPinned || tab.showsNotificationBadge || tab.isDirty || allowsClose
+        let end = rowWidth + (slotDraws ? scaledContentSpacing + accessorySlotSize : 0)
+        return PairHeaderOverflow.CaptionMeasure(
+            frameWidth: frameWidth, leadingOffset: TabBarMetrics.tabHorizontalPadding + iconInset,
+            drawnWidth: end - iconInset
+        )
+    }
+
+    private var content: some View { content(measuring: false) }
+
+    private func content(measuring: Bool) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: scaledContentSpacing) {
-                leadingIcon
+                if measuring {
+                    // The unseen copy needs the icon's size only: the real icon's appear and disappear hooks act on
+                    // state the visible caption shares.
+                    Color.clear.frame(width: scaledIconSize, height: scaledIconSize)
+                } else {
+                    leadingIcon
+                }
 
                 Text(tab.title)
                     .font(.system(size: appearance.tabTitleFontSize))
@@ -130,9 +194,20 @@ struct SurfaceCaptionView: View {
                     zoomButton
                 }
             }
+            .background {
+                if measuring {
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: SurfaceCaptionRowWidthKey.self, value: geometry.size.width)
+                    }
+                }
+            }
 
             Color.clear.frame(width: scaledContentSpacing)
-            trailingAccessory
+            if measuring {
+                Color.clear.frame(width: accessorySlotSize, height: accessorySlotSize)
+            } else {
+                trailingAccessory
+            }
         }
     }
 
@@ -460,5 +535,21 @@ struct SurfaceCaptionView: View {
 
     private func localized(_ key: String, defaultValue: String) -> String {
         Bundle.module.localizedString(forKey: key, value: defaultValue, table: nil)
+    }
+}
+
+// cmux-rbf #cm-73.30
+
+/// The width of the icon-to-accessories row in the unseen copy.
+struct SurfaceCaptionRowWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = value ?? nextValue() }
+}
+
+/// What the caption reports about itself at its natural size.
+struct SurfaceCaptionMeasureKey: PreferenceKey {
+    static let defaultValue: PairHeaderOverflow.CaptionMeasure? = nil
+    static func reduce(value: inout PairHeaderOverflow.CaptionMeasure?, nextValue: () -> PairHeaderOverflow.CaptionMeasure?) {
+        value = value ?? nextValue()
     }
 }

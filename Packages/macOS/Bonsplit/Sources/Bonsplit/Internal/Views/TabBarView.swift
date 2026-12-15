@@ -896,16 +896,28 @@ struct TabBarView: View {
     @Environment(BonsplitController.self) private var controller
     @Environment(SplitViewController.self) private var splitViewController
     @Environment(\.controlActiveState) private var controlActiveState
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion // cmux-rbf #cm-73.30
+
     @Bindable var pane: PaneState
     let isFocused: Bool
     var showSplitButtons: Bool = true
     var presentation: PaneHeaderPresentation = .tabs
+    /// cmux-rbf #cm-73.30: how `…` shows its menu; a test swaps it for one that returns at once.
+    var presentOverflowMenu: @MainActor (PairHeaderOverflowMenu, NSView) -> Void = { $0.popUp(below: $1) }
+    /// cmux-rbf #cm-73.30: a test's stand-in for the system's Reduce Motion, which the environment gives read-only.
+    var reduceMotionOverride: Bool?
 
     @AppStorage("workspacePresentationMode") private var presentationMode = "standard"
     @AppStorage("debugFadeColorStyle") private var fadeColorStyle = -1
     @State private var isHoveringTabBar = false
     @State private var boardControlState = PairBoardControlState()
+    /// cmux-rbf #cm-73.30: `…`'s menu is open, so the pointer leaving the header doesn't hide the row under it.
+    @State private var isPairMenuOpen = false
+    /// cmux-rbf #cm-73.30: whether the caption was cut at the last settled state; the leave from a cut is not eased either.
+    @State private var pairCaptionWasCut = false
+    /// cmux-rbf #cm-73.30: what the caption reports about itself at its natural size.
+    @State private var captionMeasure: PairHeaderOverflow.CaptionMeasure?
+    @State private var pointerProbe = TabBarPointerProbe()
     /// One hovered tab for the whole strip, resolved from the pointer against
     /// the registered tab frames. Per-tab `.onHover` never fires when a tab
     /// slides under a stationary pointer (closing the tab to its left), so the
@@ -1379,7 +1391,8 @@ struct TabBarView: View {
                 tabIds: pane.tabs.map(\.id),
                 isDraggingTab: splitViewController.tabDragSession != nil,
                 onHoverChanged: { updateTabBarHover($0) },
-                onHoveredTabChanged: { updateHoveredTab($0) }
+                onHoveredTabChanged: { updateHoveredTab($0) },
+                probe: pointerProbe // cmux-rbf #cm-73.30
             )
         )
         .overlay(tabDropDestination)
@@ -1419,6 +1432,20 @@ struct TabBarView: View {
         .onPreferenceChange(SplitButtonLaneWidthPreferenceKey.self) { width in
             measuredSplitButtonLaneWidth = width
         }
+        .onPreferenceChange(SurfaceCaptionMeasureKey.self) { measure in // cmux-rbf #cm-73.30
+            if captionMeasure != measure { captionMeasure = measure }
+        }
+#if DEBUG
+        .onChange(of: PairOverflowLogKey(width: containerWidth, layout: pairOverflowLayout)) { _, key in
+            guard let layout = key.layout else { return }
+            dlog(
+                "pair.overflow pane=\(pane.id.id.uuidString.prefix(5)) w=\(key.width) " +
+                "folded=\(layout.folded.map(String.init(describing:)).joined(separator: ",")) " +
+                "shift=\(layout.captionShift.map { String(describing: $0) } ?? "none") " +
+                "cut=\(layout.captionWidthLimit.map { String(describing: $0) } ?? "none")"
+            )
+        }
+#endif
         .onDisappear {
             controlKeyMonitor.stop()
         }
@@ -1433,9 +1460,73 @@ struct TabBarView: View {
             if presentation == .caption {
                 if hovering { controller.refreshPairFigmaPage() } // cmux-rbf #cm-73.3
                 if hovering { boardControlState = controller.pairBoardControlState() ?? PairBoardControlState() }
-                splitViewController.setPairHeaderHover(hovering, pane: pane.id)
+                // cmux-rbf #cm-73.30: the menu's close reads the pointer again
+                if hovering || !isPairMenuOpen {
+                    splitViewController.setPairHeaderHover(hovering, pane: pane.id)
+                }
+#if DEBUG
+                if isPairMenuOpen { dlog("pair.overflow.pointer hover=\(hovering ? 1 : 0) menuOpen=1") }
+#endif
             }
         }
+    }
+
+    /// cmux-rbf #cm-73.30: the controls present in the hover row, as the row draws them.
+    private var pairHeaderControlList: [PairHeaderControl] {
+        var controls: [PairHeaderControl] = [.openInBrowser, .arrangement, .equalize, .exit]
+        if splitViewController.pairShowsDesignControls { controls += [.figmaPage, .boards] }
+        return controls
+    }
+
+    /// cmux-rbf #cm-73.30: the one answer the row and the caption both read; `nil` while the row isn't showing on
+    /// this header or the caption hasn't reported itself yet.
+    private var pairOverflowLayout: PairHeaderOverflow.Layout? {
+        guard presentation == .caption,
+              splitViewController.showsPairHeaderControls(on: pane.id),
+              splitViewController.pairZoomOrientation != nil,
+              let measure = captionMeasure, containerWidth > 0 else { return nil }
+        let extent = PairHeaderOverflow.captionExtent(measure: measure, containerWidth: containerWidth)
+        return PairHeaderOverflow.layout(
+            headerWidth: containerWidth, captionMinX: extent.minX, captionMaxX: extent.maxX,
+            controls: pairHeaderControlList
+        )
+    }
+
+    /// Whether this header is one of the two a pair's hover row can show on.
+    private var isPairHeader: Bool {
+        guard presentation == .caption, let pair = splitViewController.pairZoomState else { return false }
+        return pane.id == pair.firstPaneId || pane.id == pair.secondPaneId
+    }
+
+    private var pairCaptionOffsetX: CGFloat {
+        guard let layout = pairOverflowLayout, let measure = captionMeasure else { return 0 }
+        return PairHeaderOverflow.captionOffset(layout: layout, measure: measure, containerWidth: containerWidth)
+    }
+
+    private var pairMotion: PairHeaderOverflow.Motion {
+        PairHeaderOverflow.motion(reduceMotion: reduceMotionOverride ?? reduceMotion)
+    }
+
+    /// cmux-rbf #cm-73.30: one line each time the layout's answer or the width changes.
+    private struct PairOverflowLogKey: Equatable {
+        var width: CGFloat
+        var layout: PairHeaderOverflow.Layout?
+    }
+
+    private func pairMenuPresented(_ open: Bool) {
+        if open {
+            isPairMenuOpen = true
+#if DEBUG
+            dlog("pair.overflow.menu open")
+#endif
+            return
+        }
+        isPairMenuOpen = false
+        let over = pointerProbe.resolvePointerNow()
+        updateTabBarHover(over)
+#if DEBUG
+        dlog("pair.overflow.menu close hover=\(over ? 1 : 0)")
+#endif
     }
 
     // cmux-rbf #cm-73.2a
@@ -1485,12 +1576,16 @@ struct TabBarView: View {
                     controller.requestFigmaPage(page)
                 },
                 showsDesignControls: splitViewController.pairShowsDesignControls, // cmux-rbf #cm-126.12
+                layout: pairOverflowLayout, // cmux-rbf #cm-73.30
+                onMenuPresented: { pairMenuPresented($0) },
+                presentMenu: presentOverflowMenu,
                 // cmux-rbf #cm-152
                 onOpenInBrowser: {
                     guard splitViewController.isInteractive else { return }
                     controller.requestPairOpenInBrowser()
                 }
             )
+            .transition(.opacity.animation(pairMotion.rowFade.map { Animation.easeOut(duration: $0) })) // cmux-rbf #cm-73.30
         }
     }
 
@@ -1543,14 +1638,12 @@ struct TabBarView: View {
                     for: TabID(id: tab.id),
                     inPane: pane.id
                 )
-            }
+            },
+            widthLimit: pairOverflowLayout?.captionWidthLimit, // cmux-rbf #cm-73.30
+            reportsExtent: isPairHeader
         )
-        .background(
-            TabItemHitRegionView(
-                tabId: tab.id,
-                geometryRegistry: tabItemGeometryRegistry
-            )
-        )
+        // The width limit lands at once and only the offset slides, so the drawing never passes the row mid-motion.
+        .animation(nil, value: pairOverflowLayout?.captionWidthLimit)
         .overlay(alignment: .leading) {
             if dropTargetIndex == 0 {
                 dropIndicator
@@ -1564,6 +1657,20 @@ struct TabBarView: View {
                     .accessibilityIdentifier("paneTabBar.dropIndicator")
                     .saturation(tabBarSaturation)
             }
+        }
+        // The hit region and the drop indicators slide with the caption.
+        .modifier(PairCaptionSlide(offset: pairCaptionOffsetX, tabId: tab.id, geometryRegistry: tabItemGeometryRegistry))
+        // A caption lands in place when it becomes cut and when it stops being cut: the offset on either side is measured
+        // against a different frame width, so easing between them would draw past the row or the edge.
+        .animation(
+            pairOverflowLayout?.captionWidthLimit == nil && !pairCaptionWasCut
+                ? pairMotion.captionSlide.map { Animation.easeOut(duration: $0) } : nil,
+            value: pairCaptionOffsetX
+        )
+        // The flag follows the caption on screen now: read when one appears, so a pane that left Design Focus while cut starts
+        // clean. No onDisappear: a remounted caption (`.id(tab.id)`) would have its flag cleared by the old one's teardown.
+        .onChange(of: pairOverflowLayout?.captionWidthLimit != nil, initial: true) { _, isCut in
+            pairCaptionWasCut = isCut
         }
     }
 
@@ -2337,12 +2444,21 @@ struct TabBarHoveredTabResolver {
     }
 }
 
+/// cmux-rbf #cm-73.30: lets the header read the pointer after `…`'s menu closes.
+final class TabBarPointerProbe {
+    fileprivate weak var view: TabBarHoverTrackingView.HoverNSView?
+
+    /// Whether the pointer is over the bar now; `false` once the bar is gone.
+    @MainActor func resolvePointerNow() -> Bool { view?.resolvePointerNow() ?? false }
+}
+
 private struct TabBarHoverTrackingView: NSViewRepresentable {
     let geometryRegistry: TabBarItemGeometryRegistry
     let tabIds: [UUID]
     let isDraggingTab: Bool
     let onHoverChanged: (Bool) -> Void
     let onHoveredTabChanged: (UUID?) -> Void
+    var probe: TabBarPointerProbe? // cmux-rbf #cm-73.30
 
     func makeNSView(context: Context) -> HoverNSView {
         let view = HoverNSView()
@@ -2359,6 +2475,7 @@ private struct TabBarHoverTrackingView: NSViewRepresentable {
     }
 
     private func update(_ view: HoverNSView) {
+        probe?.view = view
         view.onHoverChanged = onHoverChanged
         view.onHoveredTabChanged = onHoveredTabChanged
         if view.geometryRegistry !== geometryRegistry {
@@ -2491,6 +2608,20 @@ private struct TabBarHoverTrackingView: NSViewRepresentable {
                 ? event.locationInWindow
                 : window.mouseLocationOutsideOfEventStream
             emitHover(pointInView: convert(pointInWindow, from: nil))
+        }
+
+        /// cmux-rbf #cm-73.30: reads where the pointer is now and makes this view agree, so the next move
+        /// publishes only a real change.
+        func resolvePointerNow() -> Bool {
+            let hovering: Bool
+            if let window, NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+                == window.windowNumber {
+                hovering = bounds.insetBy(dx: -1, dy: -1).contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+            } else {
+                hovering = false
+            }
+            isHovering = hovering
+            return hovering
         }
 
         private func updateHoverFromCurrentMouseLocation() {
@@ -3779,5 +3910,27 @@ private final class TabControlShortcutKeyMonitor {
             NotificationCenter.default.removeObserver(hostWindowDidResignKeyObserver)
             self.hostWindowDidResignKeyObserver = nil
         }
+    }
+}
+
+/// cmux-rbf #cm-73.30: the Design Focus caption's slide. The offset is animatable data, so the tab's hit region reads the
+/// same value, frame by frame, as the drawing it sits behind; the geometry registry subtracts it to scroll by the rest frame.
+private struct PairCaptionSlide: ViewModifier, Animatable {
+    var offset: CGFloat
+    let tabId: UUID
+    let geometryRegistry: TabBarItemGeometryRegistry
+
+    var animatableData: CGFloat {
+        get { offset }
+        set { offset = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        // The last frames of an ease-out are a hundredth of a point from rest: draw them at rest, so the reveal that waits
+        // for the caption to be back runs from its exact rest frame.
+        let placed = abs(offset) < 0.01 ? 0 : offset
+        return content
+            .background(TabItemHitRegionView(tabId: tabId, geometryRegistry: geometryRegistry, slideOffsetX: placed))
+            .offset(x: placed)
     }
 }
