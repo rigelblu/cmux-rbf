@@ -4113,7 +4113,10 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
             boardRow: String(localized: "figma.board.row", defaultValue: "Lay Boards in a Row"),
             boardPin: String(localized: "figma.board.keepLayoutOnFlip", defaultValue: "Keep Board Layout on Flip"),
             boardBusy: String(localized: "figma.menu.handOffUnavailable", defaultValue: "Available when your agent is waiting for you"),
-            boardUnmatched: String(localized: "figma.board.unmatchedTarget", defaultValue: "This design isn’t linked to this agent")
+            boardUnmatched: String(localized: "figma.board.unmatchedTarget", defaultValue: "This design isn’t linked to this agent"),
+            // cmux-rbf #cm-73.30
+            pairMore: String(localized: "workspace.tooltip.pairMore", defaultValue: "More Controls"),
+            pairEqualizeName: String(localized: "shortcut.equalizeSplits.label", defaultValue: "Equalize Splits")
         )
     }
 

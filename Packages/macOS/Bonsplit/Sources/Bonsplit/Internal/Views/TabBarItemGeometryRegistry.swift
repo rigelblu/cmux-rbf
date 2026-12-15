@@ -25,6 +25,7 @@ final class TabBarItemGeometryRegistry {
         case revealSelectedTab(UUID)
     }
 
+    private var exactRevealPending = false // cmux-rbf #cm-73.30
     private let itemViews = NSMapTable<NSUUID, NSView>.strongToWeakObjects()
     private let observers = NSHashTable<AnyObject>.weakObjects()
     private weak var scrollView: NSScrollView?
@@ -151,7 +152,9 @@ final class TabBarItemGeometryRegistry {
     }
 
     /// Records the selected tab as a viewport intent until live AppKit geometry can satisfy it.
-    func revealSelection(_ tabId: UUID?) {
+    func revealSelection(_ tabId: UUID?, exact: Bool = false) {
+        // cmux-rbf #cm-73.30: the reveal that follows a Design Focus caption's slide corrects the scroll to the pixel.
+        exactRevealPending = exact
         if selectedTabId != tabId {
             lastObservedSelectedTabDocumentFrame = nil
         }
@@ -349,6 +352,9 @@ final class TabBarItemGeometryRegistry {
             didReconcile = revealTabIfClipped(tabId)
         }
 
+        if didReconcile {
+            exactRevealPending = false
+        }
         if didReconcile, pendingScrollIntent == intent {
             pendingScrollIntent = nil
         }
@@ -405,6 +411,9 @@ final class TabBarItemGeometryRegistry {
             return false
         }
 
+        // cmux-rbf #cm-73.30: a slid Design Focus caption is not where it rests, and its frame moves under the animation; the
+        // reveal runs again when it is back, so the scroll never takes a position from a moment mid-slide.
+        if let region = itemView as? TabItemHitRegionView.RegionNSView, region.slideOffsetX != 0 { return true }
         let itemFrame = itemView.convert(itemView.bounds, to: documentView)
         guard itemFrame.width > 0,
               itemFrame.minX >= -0.5,
@@ -430,8 +439,10 @@ final class TabBarItemGeometryRegistry {
 
         let maximumOffset = max(0, metrics.documentWidth - metrics.viewportWidth)
         let centeredOffset = itemFrame.midX - (metrics.unobscuredViewportWidth / 2)
-        let targetOffset = min(max(centeredOffset, 0), maximumOffset)
-        setHorizontalOffset(targetOffset, metrics: metrics)
+        let scale = max(1, scrollView.window?.backingScaleFactor ?? 2)
+        // cmux-rbf #cm-73.30: on a pixel, so a caption's last frames of motion can't leave the scroll a few thousandths off.
+        let targetOffset = (min(max(centeredOffset, 0), maximumOffset) * scale).rounded() / scale
+        setHorizontalOffset(targetOffset, metrics: metrics, exact: exactRevealPending)
         return true
     }
 
@@ -461,11 +472,11 @@ final class TabBarItemGeometryRegistry {
         setHorizontalOffset(0, metrics: metrics)
     }
 
-    private func setHorizontalOffset(_ targetOffset: CGFloat, metrics: ScrollMetrics) {
+    private func setHorizontalOffset(_ targetOffset: CGFloat, metrics: ScrollMetrics, exact: Bool = false) {
         let maximumOffset = max(0, metrics.documentWidth - metrics.viewportWidth)
         let clampedOffset = min(max(targetOffset, 0), maximumOffset)
         expectedProgrammaticOffset = clampedOffset
-        guard abs(clampedOffset - metrics.offset) > 0.5, let scrollView else { return }
+        guard abs(clampedOffset - metrics.offset) > (exact ? 0.001 : 0.5), let scrollView else { return }
         let clipView = scrollView.contentView
         clipView.scroll(to: NSPoint(x: clampedOffset, y: clipView.bounds.origin.y))
         scrollView.reflectScrolledClipView(clipView)
@@ -509,24 +520,39 @@ final class TabBarItemGeometryRegistry {
 struct TabItemHitRegionView: NSViewRepresentable {
     let tabId: UUID
     let geometryRegistry: TabBarItemGeometryRegistry
+    /// cmux-rbf #cm-73.30: how far a Design Focus caption has slid from where it rests. The view follows it, so clicks land
+    /// where it is drawn; scrolling the selected tab into view waits until it is zero.
+    var slideOffsetX: CGFloat = 0
 
     func makeNSView(context: Context) -> RegionNSView {
         let view = RegionNSView()
+        view.slideOffsetX = slideOffsetX
         view.configure(tabId: tabId, geometryRegistry: geometryRegistry)
         return view
     }
 
     func updateNSView(_ nsView: RegionNSView, context: Context) {
+        let wasSlid = nsView.slideOffsetX != 0
+        nsView.slideOffsetX = slideOffsetX
         nsView.configure(tabId: tabId, geometryRegistry: geometryRegistry)
+        nsView.settleIfBackAtRest(wasSlid: wasSlid)
     }
 
     final class RegionNSView: NSView, BonsplitTabItemHitRegionProviding {
         nonisolated(unsafe) private var hitBounds: NSRect = .zero
         /// The tab this laid-out region view belongs to.
         private(set) var tabId: UUID?
-        private weak var geometryRegistry: TabBarItemGeometryRegistry?
+        private(set) weak var geometryRegistry: TabBarItemGeometryRegistry?
         private var containerFrameObserver: NSObjectProtocol?
         private var containerBoundsObserver: NSObjectProtocol?
+
+        var slideOffsetX: CGFloat = 0
+
+        /// Back at rest after a slide: the reveal that waited for it runs now, to the pixel.
+        func settleIfBackAtRest(wasSlid: Bool) {
+            guard wasSlid, slideOffsetX == 0, let tabId else { return }
+            geometryRegistry?.revealSelection(tabId, exact: true)
+        }
 
         override var mouseDownCanMoveWindow: Bool { false }
 

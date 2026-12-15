@@ -492,6 +492,10 @@ extension BonsplitConfiguration {
         public var boardBusy: String
         /// Explains a missing conversation or file match.
         public var boardUnmatched: String
+        /// cmux-rbf #cm-73.30: names the button that holds the hover row's folded controls.
+        public var pairMore: String
+        /// cmux-rbf #cm-73.30: `pairEqualize` without the shortcut it shows, for the `…` menu's item.
+        public var pairEqualizeName: String
 
         public static let `default` = SplitButtonTooltips()
 
@@ -511,7 +515,9 @@ extension BonsplitConfiguration {
             boardRow: String = "Lay Boards in a Row",
             boardPin: String = "Keep Board Layout on Flip",
             boardBusy: String = "The agent is unavailable",
-            boardUnmatched: String = "This design isn’t linked to this agent"
+            boardUnmatched: String = "This design isn’t linked to this agent",
+            pairMore: String = "More Controls", // cmux-rbf #cm-73.30
+            pairEqualizeName: String = "Equalize Splits" // cmux-rbf #cm-73.30
         ) {
             self.newTerminal = newTerminal
             self.newBrowser = newBrowser
@@ -529,6 +535,8 @@ extension BonsplitConfiguration {
             self.boardPin = boardPin
             self.boardBusy = boardBusy
             self.boardUnmatched = boardUnmatched
+            self.pairMore = pairMore // cmux-rbf #cm-73.30
+            self.pairEqualizeName = pairEqualizeName // cmux-rbf #cm-73.30
         }
     }
 
