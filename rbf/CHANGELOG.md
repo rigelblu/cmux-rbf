@@ -6,6 +6,18 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.36.4 (2026-12-15) — #cm-152
+
+*In Design Focus, hover either header and press the first icon to open your Figma board or your agent's outie in your default browser.*
+
+The fork's version moves from v0.36.3 to v0.36.4.
+
+## 🟠⋯ Changed for End Users
+- 2026-12-15 - feat | open my Figma pane and my agent's outie in my external browser while I'm in Design Focus (#cm-152). Design Focus's hover row now starts with "Open in Default Browser", on either header. It opens what the page pane shows: the Figma board you're on, or the outie's current post. cmux stays as it was: Design Focus, the panes, the divider and your focus don't move. The command palette's "Open Current Page in Default Browser" now also opens an outie's local post; any other local page still stays in cmux. A post whose file is gone says so instead of opening nothing
+
+## 🟠⋯ Fixed for Developers
+- 2026-12-14 - fix | keep folders I marked private, and evidence folders, out of my public share. `rbf/scripts/sync-rb-drive-public.sh` now leaves out any folder holding a `.private` file and any `evidence-*` folder, takes them off the share if an earlier sync put them there, and stops on a symlink that loops back on itself
+
 # 🔵⋯ v0.36.3 (2026-12-13) — #cm-126.12
 
 *Press ⌥⇧⌘↩ in your agent's terminal or its outie to see only those two. Its posts show there as they come.*
