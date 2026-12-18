@@ -50,10 +50,16 @@ enum AgentPaneMark {
     /// the app the file asks for (a link, an alias or an "open with" setting can name Terminal), which can run it.
     /// False when the file is gone or there is no browser.
     @MainActor static func openLocalPageInBrowser(_ url: URL) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let web = URL(string: "https://example.com"),
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        return openInBrowser(url)
+    }
+
+    /// cmux-rbf #cm-153.1: `openLocalPageInBrowser` for a file the caller has just found itself, so the main actor doesn't ask the disk again (it may be on Google Drive).
+    /// `openFile` stands in for `openFileInApp` (nil: `openFileInApp`), so a test hands over its own and never touches that shared variable.
+    @MainActor static func openInBrowser(_ url: URL, openFile: ((_ file: URL, _ app: URL) -> Void)? = nil) -> Bool {
+        guard let web = URL(string: "https://example.com"),
               let browser = NSWorkspace.shared.urlForApplication(toOpen: web) else { return false }
-        openFileInApp(url, browser)
+        (openFile ?? openFileInApp)(url, browser)
         return true
     }
 
