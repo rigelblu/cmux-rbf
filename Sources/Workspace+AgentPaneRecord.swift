@@ -105,10 +105,21 @@ struct AgentPaneRecordMessage {
     let isFileURL: Bool
 }
 
+/// cmux-rbf #cm-153.1: when the pane last answered a click that did something, so the one-second interval between answers covers
+/// `fillRecord` and `openHistory` together. A core made with no clock has its own, as before.
+@MainActor
+final class AgentPaneAnswerClock {
+    var lastAt: TimeInterval?
+}
+
 /// The bridge's whole decision, one pane's worth of state (the time of its last fill).
 @MainActor
 final class AgentPaneRecordCore {
-    private var lastFillAt: TimeInterval?
+    private let clock: AgentPaneAnswerClock
+
+    init(clock: AgentPaneAnswerClock? = nil) {
+        self.clock = clock ?? AgentPaneAnswerClock()
+    }
 
     func reply(
         to message: AgentPaneRecordMessage,
@@ -121,7 +132,7 @@ final class AgentPaneRecordCore {
               body["action"] as? String == AgentPaneRecordRules.action else { return .refused }
         guard AgentPaneRecordRules.inputIsFresh(lastInputAt: lastInputAt, now: now) else { return .refused }
         guard let raw = body["part"] as? String, let part = AgentPaneRecordRules.sanitized(raw) else { return .refused }
-        if let lastFillAt, now - lastFillAt < AgentPaneRecordRules.fillInterval { return .refused }
+        if let lastAt = clock.lastAt, now - lastAt < AgentPaneRecordRules.fillInterval { return .refused }
         switch host.ownerState() {
         case .gone: return .noTerminal
         case .waiting: return .waiting
@@ -129,8 +140,190 @@ final class AgentPaneRecordCore {
         }
         guard host.paste(AgentPaneRecordRules.command(for: part)) else { return .noTerminal }
         host.focusOwner()
-        lastFillAt = now
+        clock.lastAt = now
         return .filled
+    }
+}
+
+// MARK: - cmux-rbf #cm-153.1: the All posts row
+
+/// The message a page sends to the `cmuxAgentPane` handler, by its `action`.
+enum AgentPaneBridgeAction: Equatable, Sendable {
+    case fillRecord
+    case openHistory
+    case actions
+    case unknown
+
+    init(body: Any?) {
+        switch (body as? [String: Any])?["action"] as? String {
+        case AgentPaneRecordRules.action: self = .fillRecord
+        case AgentPaneHistoryRules.action: self = .openHistory
+        case AgentPaneHistoryRules.actionsAction: self = .actions
+        default: self = .unknown
+        }
+    }
+}
+
+/// What the page is told about `openHistory`. The raw values are the words the page reads (`TOC_DRAW`'s All posts row).
+enum AgentPaneHistoryReply: String, Equatable, Sendable {
+    case opened
+    case notSaved = "not saved"
+    /// The page's folder isn't a history folder (gone, moved, or never one). Said alike whether or not the folder exists, so a page can't ask what is on the disk.
+    case notFound = "not found"
+    case refused
+
+}
+
+enum AgentPaneHistoryRules {
+    static let action = "openHistory"
+    static let actionsAction = "actions"
+    /// What `actions` answers: every action this cmux handles. An older cmux refuses the word, which is how the page knows to draw no row.
+    static let handledActions = [AgentPaneRecordRules.action, action]
+    /// The file the sync writes into the history folder, and the only folder cmux opens a page from.
+    static let marker = ".outie-history"
+    static let forwardingFolder = "open"
+    static let indexName = "index.html"
+
+    enum Outcome: Equatable, Sendable {
+        /// Open `url`. `exact`: it is the page the message named.
+        case open(URL, exact: Bool)
+        /// The page isn't there and the folder's index.html isn't either.
+        case notThere
+        /// The folder the page names has no marker: it is gone, moved, or was never a history folder.
+        case notFound
+        case refused
+    }
+
+    /// `path` with its symbolic links followed as far as it exists, and the rest of its names kept: a page that isn't saved yet has no file to follow.
+    static func resolved(_ path: String, fileManager: FileManager) -> String {
+        var head = path
+        var tail: [String] = []
+        while head != "/", !fileManager.fileExists(atPath: head) {
+            tail.insert((head as NSString).lastPathComponent, at: 0)
+            head = (head as NSString).deletingLastPathComponent
+        }
+        var real = URL(fileURLWithPath: head).resolvingSymlinksInPath().path
+        for name in tail { real = (real as NSString).appendingPathComponent(name) }
+        return real
+    }
+
+    /// Where a page named by `page` may be opened from: a `file` address (no host, or `localhost`) of an `.html` file, whose resolved path is a history
+    /// folder's index.html or a file in its `open` folder, the folder holding the marker. `..` is collapsed before any link is followed and
+    /// the path that was checked is the path that opens, so neither a link nor a `..` can lead out.
+    static func outcome(page: String, fileManager: FileManager = .default) -> Outcome {
+        guard let url = URL(string: page), url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { return .refused }
+        let lexical = URL(fileURLWithPath: url.path).standardized.path
+        let real = resolved(lexical, fileManager: fileManager)
+        let name = (real as NSString).lastPathComponent
+        guard name.lowercased().hasSuffix(".html") else { return .refused }
+        let parent = (real as NSString).deletingLastPathComponent
+        let folder: String
+        if name == indexName {
+            folder = parent
+        } else if (parent as NSString).lastPathComponent == forwardingFolder {
+            folder = (parent as NSString).deletingLastPathComponent
+        } else {
+            return .refused
+        }
+        guard fileManager.fileExists(atPath: (folder as NSString).appendingPathComponent(marker)) else { return .notFound }
+        var isDirectory: ObjCBool = false
+        if fileManager.fileExists(atPath: real, isDirectory: &isDirectory), !isDirectory.boolValue {
+            return .open(URL(fileURLWithPath: real), exact: true)
+        }
+        let index = resolved((folder as NSString).appendingPathComponent(indexName), fileManager: fileManager)
+        if fileManager.fileExists(atPath: index, isDirectory: &isDirectory), !isDirectory.boolValue {
+            // the index may be a link: it opens only if it lands on this folder's own index.html
+            guard index == (folder as NSString).appendingPathComponent(indexName) else { return .refused }
+            return .open(URL(fileURLWithPath: index), exact: false)
+        }
+        return .notThere
+    }
+}
+
+/// The `openHistory` decision, with the same gates as Record's: a main-frame `file` page, a click cmux saw within the last second, and one
+/// answer a second per pane, shared with `fillRecord`. What opens is `opener`, a seam so a test launches nothing.
+/// `admit` runs the gates that read no file, at once and on the main actor: it takes the second and uses the click up, and it refuses a click
+/// while an earlier look is still out. `answer` then looks at the files off the main actor (`look`, a seam so a test can hold it), because the
+/// folder is on Google Drive and a look can take as long as Drive does, and opens the page only if the pane still shows the page that asked.
+@MainActor
+final class AgentPaneHistoryCore {
+    typealias Look = @Sendable (String) async -> AgentPaneHistoryRules.Outcome
+
+    /// A click that passed the gates: the page it named, the time it took the pane's second (`now`), and what the clock held before that (`before`, nil if no answer yet), which a look that comes back `refused` puts back.
+    struct Admission {
+        let page: String
+        let now: TimeInterval
+        let before: TimeInterval?
+    }
+
+    private let clock: AgentPaneAnswerClock
+    private let look: Look
+    private let opener: (URL) -> Bool
+    private var looking = false
+
+    init(
+        clock: AgentPaneAnswerClock? = nil,
+        look: Look? = nil,
+        opener: ((URL) -> Bool)? = nil,
+        outcome: (@Sendable (String) -> AgentPaneHistoryRules.Outcome)? = nil,
+        openFile: ((_ file: URL, _ app: URL) -> Void)? = nil
+    ) {
+        self.clock = clock ?? AgentPaneAnswerClock()
+        let outcome = outcome ?? { AgentPaneHistoryRules.outcome(page: $0) }
+        self.look = look ?? { page in
+            await Task.detached(priority: .userInitiated) { outcome(page) }.value
+        }
+        self.opener = opener ?? { AgentPaneMark.openInBrowser($0, openFile: openFile) }
+    }
+
+    /// The gates, in one go. `useUpClick` runs once, as the click is taken; nothing runs for a refusal, so a refused message leaves the click for the page's next, valid one.
+    func admit(to message: AgentPaneRecordMessage, lastInputAt: TimeInterval?, now: TimeInterval, useUpClick: () -> Void) -> Admission? {
+        guard message.isMainFrame, message.isFileURL,
+              let body = message.body as? [String: Any],
+              body["action"] as? String == AgentPaneHistoryRules.action else { return nil }
+        guard AgentPaneRecordRules.inputIsFresh(lastInputAt: lastInputAt, now: now) else { return nil }
+        guard let page = body["page"] as? String else { return nil }
+        guard !looking else { return nil }
+        if let lastAt = clock.lastAt, now - lastAt < AgentPaneRecordRules.fillInterval { return nil }
+        let admission = Admission(page: page, now: now, before: clock.lastAt)
+        clock.lastAt = now
+        looking = true
+        useUpClick()
+        return admission
+    }
+
+    /// The look and the answer for an admitted click. `stillShowing` is asked after the look: false means the pane moved on, and nothing opens.
+    func answer(_ admission: Admission, stillShowing: () -> Bool = { true }) async -> AgentPaneHistoryReply {
+        defer { looking = false }
+        let outcome = await look(admission.page)
+        switch outcome {
+        case .refused:
+            if clock.lastAt == admission.now { clock.lastAt = admission.before }
+            return .refused
+        case .notFound:
+            return .notFound
+        case .notThere:
+            return .notSaved
+        case let .open(url, exact):
+            guard stillShowing() else { return .refused }
+            return opener(url) ? (exact ? .opened : .notSaved) : .notSaved
+        }
+    }
+
+    func reply(
+        to message: AgentPaneRecordMessage,
+        lastInputAt: TimeInterval?,
+        now: TimeInterval,
+        stillShowing: () -> Bool = { true }
+    ) async -> AgentPaneHistoryReply {
+        guard let admission = admit(to: message, lastInputAt: lastInputAt, now: now, useUpClick: {}) else { return .refused }
+        return await answer(admission, stillShowing: stillShowing)
+    }
+
+    /// What `actions` answers a main-frame `file` page: the handled actions. Anything else gets the word `refused`, which is not a list.
+    func actionsReply(to message: AgentPaneRecordMessage) -> Any {
+        guard message.isMainFrame, message.isFileURL else { return AgentPaneHistoryReply.refused.rawValue }
+        return AgentPaneHistoryRules.handledActions
     }
 }
 
@@ -200,6 +393,19 @@ final class AgentPaneRecordInputMonitor {
     }
 }
 
+/// A `WKScriptMessageHandlerWithReply` reply handler that is called once, from the main actor, after the task that holds it is done.
+private struct AgentPaneReplyHandler: @unchecked Sendable {
+    private let handler: (Any?, String?) -> Void
+
+    init(_ handler: @escaping (Any?, String?) -> Void) {
+        self.handler = handler
+    }
+
+    func send(_ reply: String) {
+        handler(reply, nil)
+    }
+}
+
 /// The `cmuxAgentPane` handler for one Agent Pane web view.
 @MainActor
 final class AgentPaneRecordBridge: NSObject, WKScriptMessageHandlerWithReply {
@@ -212,7 +418,9 @@ final class AgentPaneRecordBridge: NSObject, WKScriptMessageHandlerWithReply {
     private weak var webView: WKWebView?
     private weak var panel: BrowserPanel?
     private let host: AgentPaneRecordHost
-    private let core = AgentPaneRecordCore()
+    private let clock = AgentPaneAnswerClock()
+    private lazy var core = AgentPaneRecordCore(clock: clock)
+    private lazy var history = AgentPaneHistoryCore(clock: clock)
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     private init(webView: WKWebView, panel: BrowserPanel, host: AgentPaneRecordHost) {
@@ -260,18 +468,45 @@ final class AgentPaneRecordBridge: NSObject, WKScriptMessageHandlerWithReply {
         let arrival = now()
         // A message from a web view the panel has since replaced, or a panel that is gone, is not his click.
         let current = message.webView != nil && message.webView === webView && panel?.webView === webView
+        let incoming = AgentPaneRecordMessage(
+            body: message.body,
+            isMainFrame: message.frameInfo.isMainFrame,
+            isFileURL: message.frameInfo.request.url?.isFileURL == true
+        )
+        switch AgentPaneBridgeAction(body: message.body) {
+        case .actions:
+            replyHandler(current ? history.actionsReply(to: incoming) : AgentPaneHistoryReply.refused.rawValue, nil)
+            return
+        case .openHistory:
+            guard current else {
+                replyHandler(AgentPaneHistoryReply.refused.rawValue, nil)
+                return
+            }
+            // The gates and the click are settled here, at once. The look at the folder waits on Drive, so the answer comes back later; the handler is called once, on the main actor.
+            guard let admission = history.admit(to: incoming, lastInputAt: monitor.lastInputAt, now: arrival, useUpClick: { monitor.consumeInput() }) else {
+                replyHandler(AgentPaneHistoryReply.refused.rawValue, nil)
+                return
+            }
+            let shown = webView?.url
+            let handler = AgentPaneReplyHandler(replyHandler)
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    handler.send(AgentPaneHistoryReply.refused.rawValue)
+                    return
+                }
+                let answer = await history.answer(admission, stillShowing: { [weak self] in
+                    guard let self, let webView else { return false }
+                    return panel?.webView === webView && webView.url == shown
+                })
+                handler.send(answer.rawValue)
+            }
+            return
+        case .fillRecord, .unknown:
+            break
+        }
         let reply: AgentPaneRecordReply
         if current {
-            reply = core.reply(
-                to: AgentPaneRecordMessage(
-                    body: message.body,
-                    isMainFrame: message.frameInfo.isMainFrame,
-                    isFileURL: message.frameInfo.request.url?.isFileURL == true
-                ),
-                lastInputAt: monitor.lastInputAt,
-                now: arrival,
-                host: host
-            )
+            reply = core.reply(to: incoming, lastInputAt: monitor.lastInputAt, now: arrival, host: host)
         } else {
             reply = .refused
         }
