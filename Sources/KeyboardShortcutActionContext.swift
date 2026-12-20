@@ -267,6 +267,7 @@ extension KeyboardShortcutSettings.Action {
         case .focusHistoryBack, .focusHistoryForward:
             return .outsideBrowserPanel
         case .browserBack, .browserForward, .browserReload, .browserHardReload,
+             .openBrowserInDefaultBrowser, // cmux-rbf (#cm-154)
              .toggleBrowserDeveloperTools, .showBrowserJavaScriptConsole, .toggleBrowserFocusMode,
              .toggleBrowserDesignMode:
             return .browserPanel

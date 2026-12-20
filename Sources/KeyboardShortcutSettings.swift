@@ -249,6 +249,7 @@ enum KeyboardShortcutSettings {
         case focusBrowserAddressBar
         case browserBack, browserForward, browserReload
         case browserHardReload
+        case openBrowserInDefaultBrowser // cmux-rbf (#cm-154)
         case browserZoomIn
         case browserZoomOut
         case browserZoomReset
@@ -450,6 +451,7 @@ enum KeyboardShortcutSettings {
             case .browserForward: return String(localized: "menu.view.forward", defaultValue: "Forward")
             case .browserReload: return String(localized: "menu.view.reloadPage", defaultValue: "Reload Page")
             case .browserHardReload: return String(localized: "menu.view.hardRefresh", defaultValue: "Hard Refresh")
+            case .openBrowserInDefaultBrowser: return String(localized: "command.browserOpenDefault.title", defaultValue: "Open Current Page in Default Browser") // cmux-rbf (#cm-154)
             case .browserZoomIn: return String(localized: "menu.view.zoomIn", defaultValue: "Zoom In")
             case .browserZoomOut: return String(localized: "menu.view.zoomOut", defaultValue: "Zoom Out")
             case .browserZoomReset: return String(localized: "menu.view.actualSize", defaultValue: "Actual Size")
@@ -803,6 +805,7 @@ enum KeyboardShortcutSettings {
                 return StoredShortcut(key: "r", command: true, shift: false, option: false, control: false)
             case .browserHardReload:
                 return StoredShortcut(key: "r", command: true, shift: true, option: false, control: false)
+            case .openBrowserInDefaultBrowser: return .unbound // cmux-rbf (#cm-154)
             case .browserZoomIn:
                 return StoredShortcut(key: "=", command: true, shift: false, option: false, control: false)
             case .browserZoomOut:

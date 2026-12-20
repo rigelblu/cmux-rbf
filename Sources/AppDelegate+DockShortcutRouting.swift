@@ -75,6 +75,7 @@ extension KeyboardShortcutSettings.Action {
              .toggleFileEditorWordWrap,
              .browserBack, .browserForward,
              .browserReload, .browserHardReload,
+             .openBrowserInDefaultBrowser, // cmux-rbf (#cm-154)
              .browserZoomIn, .browserZoomOut, .browserZoomReset,
              .markdownZoomIn, .markdownZoomOut, .markdownZoomReset,
              .toggleBrowserDeveloperTools,

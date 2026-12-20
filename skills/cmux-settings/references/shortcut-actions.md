@@ -177,6 +177,7 @@ Values for `shortcuts.bindings.<action>`:
 - `shortcuts.bindings.browserZoomReset`
 - `shortcuts.bindings.focusBrowserAddressBar`
 - `shortcuts.bindings.openBrowser`
+- `shortcuts.bindings.openBrowserInDefaultBrowser`
 - `shortcuts.bindings.showBrowserJavaScriptConsole`
 - `shortcuts.bindings.splitBrowserDown`
 - `shortcuts.bindings.splitBrowserRight`

@@ -17546,6 +17546,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return true
         }
 
+        // cmux-rbf (#cm-154)
+        if matchConfiguredShortcut(event: event, action: .openBrowserInDefaultBrowser) {
+            guard let focusedBrowserPanel = shortcutEventBrowserPanel(event) else {
+                return false
+            }
+            if !BrowserActionDispatcher(appDelegate: self).openInDefaultBrowser(focusedBrowserPanel) {
+                NSSound.beep()
+            }
+            return true
+        }
+
         // Safari defaults:
         // - Option+Command+I => Show/Toggle Web Inspector
         // - Option+Command+C => Show JavaScript Console

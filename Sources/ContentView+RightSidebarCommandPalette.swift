@@ -182,6 +182,9 @@ extension ContentView {
         // cmux-rbf #cm-73.3: show the configured switch key in the palette.
         case "palette.switchFigmaPreviewAndEditor":
             return .switchFigmaPreviewAndEditor
+        // cmux-rbf (#cm-154)
+        case "palette.browserOpenDefault":
+            return .openBrowserInDefaultBrowser
         // cmux-rbf (#cm-73.32): show the configured motion key in the palette if any.
         case "palette.showFigmaStill": return .showFigmaStill // cmux-rbf (#cm-73.37)
         case "palette.toggleFigmaMotion":

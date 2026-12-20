@@ -2978,6 +2978,7 @@
               "browserForward",
               "browserReload",
               "browserHardReload",
+              "openBrowserInDefaultBrowser",
               "browserZoomIn",
               "browserZoomOut",
               "browserZoomReset",

@@ -2988,6 +2988,7 @@ enum CmuxEmbeddedConfigSchema {
               "browserForward",
               "browserReload",
               "browserHardReload",
+              "openBrowserInDefaultBrowser",
               "browserZoomIn",
               "browserZoomOut",
               "browserZoomReset",

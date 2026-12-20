@@ -1,4 +1,5 @@
 import AppKit
+import CmuxBrowser
 import Foundation
 import Testing
 
@@ -389,6 +390,71 @@ struct AppDelegateRenameShortcutContextTests {
             #expect(probeView.afterMenuMissCallCount == 1)
             #expect(probeView.lastAfterMenuMissCharactersIgnoringModifiers == "r")
             #expect(probeView.keyDownCallCount == 0)
+        }
+    }
+
+    // cmux-rbf (#cm-154)
+    @Test func openBrowserInDefaultBrowserShortcutDispatchesOnlyForFocusedBrowserPanel() throws {
+        try withIsolatedShortcutSettings {
+            let appDelegate = try #require(AppDelegate.shared)
+            let wasBrowserDisabled = BrowserAvailabilitySettings.isDisabled()
+            BrowserAvailabilitySettings.setDisabled(false)
+            defer { BrowserAvailabilitySettings.setDisabled(wasBrowserDisabled) }
+
+            let windowId = appDelegate.createMainWindow()
+            defer { closeWindow(withId: windowId) }
+
+            let window = try #require(mainWindow(withId: windowId))
+            let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+            let workspace = try #require(manager.selectedWorkspace)
+
+            let event = try #require(makeKeyDownEvent(
+                key: "o",
+                modifiers: [.command, .option],
+                keyCode: 31,
+                windowNumber: window.windowNumber
+            ))
+
+            #if DEBUG
+            #expect(!appDelegate.debugHandleCustomShortcut(event: event))
+
+            KeyboardShortcutSettings.setShortcut(
+                StoredShortcut(key: "o", command: true, shift: false, option: true, control: false),
+                for: .openBrowserInDefaultBrowser
+            )
+
+            #expect(manager.focusedBrowserPanel == nil)
+            #expect(!appDelegate.debugHandleCustomShortcut(event: event))
+
+            let browserURL = try #require(URL(string: "data:text/html;base64,PGh0bWw+PGJvZHk+Zm9jdXM8L2JvZHk+PC9odG1sPg=="))
+            let browserPanelId = try #require(manager.openBrowser(inWorkspace: workspace.id, url: browserURL))
+            let browserPanel = try #require(workspace.browserPanel(for: browserPanelId))
+            #expect(manager.focusedBrowserPanel != nil)
+            #expect(appDelegate.debugHandleCustomShortcut(event: event))
+
+            if let webView = browserPanel.webView as? CmuxWebView,
+               webView.cmuxBrowserViewportAttachmentSuperview == nil,
+               let contentView = window.contentView {
+                contentView.addSubview(webView.cmuxBrowserViewportPresentationView)
+                webView.cmuxApplyBrowserViewportLayout(in: contentView.bounds)
+            }
+            window.makeKeyAndOrderFront(nil)
+            #expect(window.makeFirstResponder(browserPanel.webView))
+            #expect(browserPanel.setBrowserFocusModeActive(true, reason: "unit.openDefaultBrowser", focusWebView: false))
+            defer { browserPanel.setBrowserFocusModeActive(false, reason: "unit.openDefaultBrowser", focusWebView: false) }
+            #expect(!appDelegate.debugHandleCustomShortcut(event: event))
+            browserPanel.setBrowserFocusModeActive(false, reason: "unit.openDefaultBrowser", focusWebView: false)
+            #expect(appDelegate.debugHandleCustomShortcut(event: event))
+
+            let dock = appDelegate.windowDock(forWindowId: windowId)
+            let pane = try #require(dock.resolvePane(requestedPaneID: nil))
+            let dockBrowserPanelId = try #require(dock.newSurface(kind: .browser, inPane: pane, focus: true))
+            appDelegate.noteRightSidebarKeyboardFocusIntent(mode: .dock, in: window)
+            #expect(dock.focusedPanelId == dockBrowserPanelId)
+            #expect(appDelegate.debugHandleCustomShortcut(event: event))
+            #else
+            Issue.record("debugHandleCustomShortcut is only available in DEBUG")
+            #endif
         }
     }
 
