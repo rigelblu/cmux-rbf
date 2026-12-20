@@ -6,6 +6,15 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.38.0 (2026-12-20) — #cm-153.1
+
+*Every post your outie shows is saved to your Google Drive each night. Click ↗ All posts in its list to find any of them again.*
+
+The fork's version moves from v0.37.0 to v0.38.0. `#cm-73.30` (see and use every control in Design Focus's hover row on a narrow Figma pane) and `#cm-128.26` (see what my agent is doing after I resume it in a pane where another session ran) are in this build too, included but not verified in this release; each gets its changelog line when `#cm-73` and `#cm-128` release.
+
+## 🟠⋯ Changed for End Users
+- 2026-12-20 - feat | look back through every post my agent's outie has shown me (#cm-153.1). The last row of the part you're on in an Agent Pane's list is now **↗ All posts**. A click opens your default browser on one page holding every saved post from every agent, folded by product and part, opened on the part you came from. Its search box looks through every word, not only headlines. A part that isn't copied yet says "Not saved yet" and opens the same page folded; it's there after that night's copy. The copy runs at 02:00 without cmux or an agent, hides keys and tokens before a post reaches Drive, and lives in the `cmux-agent-pane` skill, whose update went live on 2026-12-20
+
 # 🔵⋯ v0.37.0 (2026-12-19) — #cm-154
 
 *Bind a keyboard shortcut to Open Current Page in Default Browser for the focused browser pane.*
