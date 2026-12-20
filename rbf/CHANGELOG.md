@@ -6,6 +6,15 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.37.0 (2026-12-19) — #cm-154
+
+*Bind a keyboard shortcut to Open Current Page in Default Browser for the focused browser pane.*
+
+The fork's version moves from v0.36.4 to v0.37.0.
+
+## 🟠⋯ Changed for End Users
+- 2026-12-19 - feat | open the current browser page in my default browser with a keyboard shortcut (#cm-154). **Open Current Page in Default Browser** is now bindable in **Settings → Keyboard Shortcuts** and via `shortcuts.bindings.openBrowserInDefaultBrowser` in `~/.config/cmux/cmux.json`. It ships unbound by default, applies only when a browser pane is focused, and shows your bound shortcut hint in the Command Palette.
+
 # 🔵⋯ v0.36.4 (2026-12-15) — #cm-152
 
 *In Design Focus, hover either header and press the first icon to open your Figma board or your agent's outie in your default browser.*
