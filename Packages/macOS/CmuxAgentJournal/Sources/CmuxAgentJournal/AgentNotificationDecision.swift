@@ -14,6 +14,9 @@ public struct AgentNotificationDecision: Sendable, Equatable {
         case subagent
         /// An observation or lifecycle update has no notification effects.
         case observation
+        /// cmux-rbf (#cm-128.26): a replaced session really ended. Flows to the lifecycle reducer to clear its interruption,
+        /// while `AgentAutoResumeCoordinator.observe` must skip it so it cannot clear the current owner's marker.
+        case supersededEnd
     }
     /// Result of the reconciliation.
     public let disposition: Disposition

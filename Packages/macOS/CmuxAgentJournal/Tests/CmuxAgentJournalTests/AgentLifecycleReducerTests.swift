@@ -108,7 +108,9 @@ struct AgentLifecycleReducerTests {
         #expect(state.combinedPhase(surfaceId: surface, agentKey: "claude_code") == .idle)
     }
 
-    /// Folds events the way the app does: through the notification reconciler, then the reducer.
+    /// Folds every event through the notification reconciler and then into the reducer,
+    /// without the app's `.stale` / `projectsLifecycle` gate (cm-128.26: use `foldLikeTheApp`
+    /// when verifying that both layers agree).
     private func foldThroughReconciler(_ events: [AgentJournalEvent]) -> AgentLifecycleReducerState {
         var notifications = AgentNotificationReconciler()
         var state = AgentLifecycleReducerState()
@@ -117,6 +119,533 @@ struct AgentLifecycleReducerTests {
             reducer.apply(notifications.lifecycleEvent(event), to: &state)
         }
         return state
+    }
+
+    /// Folds events the way the app's `AgentJournalLifecycleCenter` does: through the
+    /// notification reconciler first, then into the reducer only when the decision isn't
+    /// `.stale` and `projectsLifecycle` is true. (cm-128.26)
+    private func foldLikeTheApp(
+        _ events: [AgentJournalEvent]
+    ) -> (state: AgentLifecycleReducerState, decisions: [AgentNotificationDecision]) {
+        var notifications = AgentNotificationReconciler()
+        var state = AgentLifecycleReducerState()
+        var decisions: [AgentNotificationDecision] = []
+        for event in events {
+            let decision = notifications.apply(event)
+            decisions.append(decision)
+            if decision.disposition != .stale, decision.projectsLifecycle {
+                reducer.apply(notifications.lifecycleEvent(event), to: &state)
+            }
+        }
+        return (state, decisions)
+    }
+
+    // MARK: - Resumed and interrupted Claude sessions (cm-128.26)
+
+    private static let secondSurface = "5E7A11AA-0000-4000-8000-000000000002"
+
+    private func claudeEvent(
+        _ sequence: Int64,
+        _ kind: AgentJournalEventKind,
+        session: String,
+        occurredAtMs: Int64,
+        surfaceId: String? = nil,
+        turn: String? = nil,
+        request: String? = nil,
+        child: String? = nil,
+        declaredPhase: AgentLifecyclePhase? = nil,
+        detail: String? = nil,
+        nativeEvent: String? = nil,
+        notify: Bool? = nil
+    ) -> AgentJournalEvent {
+        let shouldNotify = notify ?? [.turnCompleted, .idleObserved, .approvalRequested, .questionRequested, .errorReported].contains(kind)
+        let notification = shouldNotify
+            ? AgentJournalNotification(
+                title: "Claude Code",
+                subtitle: "",
+                body: "Ready",
+                category: kind == .turnCompleted ? "turn-complete" : "needs-permission"
+            )
+            : nil
+        let context: AgentAttentionContext? = (turn != nil || request != nil || child != nil || notification != nil)
+            ? AgentAttentionContext(
+                turnIdentity: turn,
+                requestIdentity: child ?? request,
+                notification: notification
+            )
+            : nil
+        let draft = AgentJournalEventDraft(
+            eventId: "e\(sequence)",
+            kind: kind,
+            occurredAtMs: occurredAtMs,
+            source: "claude",
+            agentKey: "claude_code",
+            sessionId: session,
+            workspaceId: workspace,
+            surfaceId: surfaceId ?? surface,
+            isSubagent: false,
+            pendingWork: false,
+            nativeEvent: nativeEvent,
+            declaredPhase: declaredPhase,
+            detail: detail,
+            attention: context
+        )
+        return AgentJournalEvent(sequence: sequence, committedAtMs: sequence, draft: draft)
+    }
+
+    private func claudePhase(_ state: AgentLifecycleReducerState, surfaceId: String? = nil) -> AgentLifecyclePhase? {
+        state.combinedPhase(surfaceId: surfaceId ?? surface, agentKey: "claude_code")
+    }
+
+    private func claudeOwner(_ state: AgentLifecycleReducerState, surfaceId: String? = nil) -> String? {
+        state.newestLiveSession(surfaceId: surfaceId ?? surface, agentKey: "claude_code")?.sessionKey
+    }
+
+    @Test func resumedSessionAfterReplacementEndedShowsMarksAndNotifies() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .sessionEnded, session: "A", occurredAtMs: 12),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 29),
+            claudeEvent(5, .sessionStarted, session: "A", occurredAtMs: 30),
+            claudeEvent(6, .turnStarted, session: "A", occurredAtMs: 31, turn: "T1"),
+        ])
+        #expect(decisions[4].disposition != .stale)
+        #expect(decisions[5].disposition != .stale)
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .running)
+    }
+
+    @Test func resumedSessionAfterKillWithoutSessionEndShowsMarksAndWait() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionStarted, session: "A", occurredAtMs: 30),
+            claudeEvent(5, .turnStarted, session: "A", occurredAtMs: 31, turn: "T2"),
+            claudeEvent(6, .questionRequested, session: "A", occurredAtMs: 32, turn: "T2", request: "q1"),
+        ])
+        #expect(decisions[3].disposition != .stale)
+        #expect(decisions[4].disposition != .stale)
+        #expect(decisions[5].disposition == .accepted)
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .needsInput)
+    }
+
+    @Test func resumedSessionBeforeReplacedSessionEndArrivesStaysOwnedByResumed() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .sessionEnded, session: "A", occurredAtMs: 12),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionStarted, session: "A", occurredAtMs: 30),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 31),
+            claudeEvent(6, .turnStarted, session: "A", occurredAtMs: 32, turn: "T1"),
+        ])
+        #expect(decisions[3].disposition != .stale)
+        #expect(decisions[5].disposition != .stale)
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .running)
+
+        let (afterEnd, _) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .sessionEnded, session: "A", occurredAtMs: 12),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionStarted, session: "A", occurredAtMs: 30),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 31),
+            claudeEvent(6, .turnStarted, session: "A", occurredAtMs: 32, turn: "T1"),
+            claudeEvent(7, .sessionEnded, session: "A", occurredAtMs: 50),
+        ])
+        #expect(claudeOwner(afterEnd) == nil)
+    }
+
+    @Test func interruptedSessionReturnsFromNextEventIncludingDoubledAndCompactStarts() {
+        let compact = AgentJournalEventDraft.compactSessionStartDetail
+        let base = [
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(5, .sessionStarted, session: "B", occurredAtMs: 25, detail: compact),
+            claudeEvent(6, .sessionEnded, session: "B", occurredAtMs: 30),
+        ]
+        let (between, _) = foldLikeTheApp(base)
+        #expect(claudeOwner(between) == nil)
+        #expect(claudePhase(between) == nil)
+
+        let (afterTool, toolDecisions) = foldLikeTheApp(base + [
+            claudeEvent(7, .stateChanged, session: "A", occurredAtMs: 31, declaredPhase: .running),
+        ])
+        #expect(toolDecisions[6].disposition != .stale)
+        #expect(claudeOwner(afterTool) == "A")
+        #expect(claudePhase(afterTool) == .running)
+    }
+
+    @Test func interruptedSessionThatReturnsWorksAndThenEndsClearsTheRow() {
+        let (state, _) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(5, .turnStarted, session: "A", occurredAtMs: 35, turn: "T2"),
+            claudeEvent(6, .sessionEnded, session: "A", occurredAtMs: 40),
+        ])
+        #expect(claudeOwner(state) == nil)
+        #expect(claudePhase(state) == nil)
+    }
+
+    @Test func interruptedSessionReturnsThroughAChainOfReplacements() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionStarted, session: "C", occurredAtMs: 40),
+            claudeEvent(5, .sessionEnded, session: "C", occurredAtMs: 41),
+            claudeEvent(6, .turnStarted, session: "A", occurredAtMs: 42, turn: "T2"),
+        ])
+        #expect(decisions[5].disposition != .stale)
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .running)
+    }
+
+    @Test func chainLateStartNeverTakesThePaneFromItsCurrentOwner() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionStarted, session: "C", occurredAtMs: 40),
+            claudeEvent(5, .sessionStarted, session: "A", occurredAtMs: 30),
+            claudeEvent(6, .turnStarted, session: "C", occurredAtMs: 41, turn: "T2"),
+        ])
+        #expect(decisions[4].disposition == .stale)
+        #expect(decisions[5].disposition != .stale)
+        #expect(claudeOwner(state) == "C")
+        #expect(claudePhase(state) == .running)
+    }
+
+    @Test func lateAndEqualStartsStayRefused() {
+        for lateMs in [Int64(15), 20] {
+            let (state, decisions) = foldLikeTheApp([
+                claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+                claudeEvent(2, .sessionStarted, session: "B", occurredAtMs: 20),
+                claudeEvent(3, .sessionStarted, session: "A", occurredAtMs: lateMs),
+                claudeEvent(4, .turnStarted, session: "B", occurredAtMs: 22, turn: "T1"),
+            ])
+            #expect(decisions[2].disposition == .stale)
+            #expect(decisions[3].disposition != .stale)
+            #expect(claudeOwner(state) == "B")
+        }
+    }
+
+    @Test func neverSeenStartAtOrBeforeOwnersTimeIsRefused() {
+        for lateMs in [Int64(10), 20] {
+            let (state, decisions) = foldLikeTheApp([
+                claudeEvent(1, .sessionStarted, session: "B", occurredAtMs: 20),
+                claudeEvent(2, .sessionStarted, session: "D", occurredAtMs: lateMs),
+                claudeEvent(3, .turnStarted, session: "B", occurredAtMs: 21, turn: "T1"),
+            ])
+            #expect(decisions[1].disposition == .stale)
+            #expect(decisions[2].disposition != .stale)
+            #expect(claudeOwner(state) == "B")
+            #expect(claudePhase(state) == .running)
+        }
+    }
+
+    @Test func lateStartAfterOwnerEndedStaysRefused() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .sessionEnded, session: "A", occurredAtMs: 12),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(5, .sessionStarted, session: "A", occurredAtMs: 15),
+        ])
+        #expect(decisions[4].disposition == .stale)
+        #expect(claudeOwner(state) == nil)
+
+        let (state2, decisions2) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(5, .turnStarted, session: "A", occurredAtMs: 31, turn: "T2"),
+            claudeEvent(6, .sessionStarted, session: "X", occurredAtMs: 15),
+            claudeEvent(7, .turnStarted, session: "A", occurredAtMs: 40, turn: "T3"),
+        ])
+        #expect(decisions2[5].disposition == .stale)
+        #expect(decisions2[6].disposition != .stale)
+        #expect(claudeOwner(state2) == "A")
+    }
+
+    @Test func supersededStaleEndFromCLIDoesNotEndWorkingInterruptedSession() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "A", occurredAtMs: 25, detail: "superseded-stale"),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(6, .stateChanged, session: "A", occurredAtMs: 35, declaredPhase: .running),
+        ])
+        #expect(decisions[3].disposition == .stale)
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .running)
+    }
+
+    @Test func interruptedMidTurnCompletionAnnouncesAndSettlesToIdle() {
+        let (state1, decisions1) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(5, .turnCompleted, session: "A", occurredAtMs: 40, turn: "T1"),
+        ])
+        #expect(decisions1.last?.disposition == .accepted)
+        #expect(claudeOwner(state1) == "A")
+        #expect(claudePhase(state1) == .idle)
+
+        let (state2, decisions2) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .turnStarted, session: "A", occurredAtMs: 25, turn: "T2"),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(6, .turnCompleted, session: "A", occurredAtMs: 40, turn: "T2"),
+        ])
+        #expect(decisions2.last?.disposition == .accepted)
+        #expect(claudeOwner(state2) == "A")
+        #expect(claudePhase(state2) == .idle)
+    }
+
+    @Test func alreadyAnnouncedTurnKeepsItsCompletionIdentityAfterReturn() {
+        let (_, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .turnCompleted, session: "A", occurredAtMs: 15, turn: "T1"),
+            claudeEvent(4, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(6, .turnCompleted, session: "A", occurredAtMs: 40, turn: "T1"),
+        ])
+        #expect(decisions[5].disposition != .accepted || decisions[5].identity == decisions[2].identity)
+    }
+
+    @Test func twoInterruptionsGiveEachReturnItsOwnNotificationIdentity() {
+        let (_, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(3, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(4, .turnCompleted, session: "A", occurredAtMs: 40),
+            claudeEvent(5, .sessionStarted, session: "C", occurredAtMs: 50),
+            claudeEvent(6, .sessionEnded, session: "C", occurredAtMs: 60),
+            claudeEvent(7, .turnCompleted, session: "A", occurredAtMs: 70),
+        ])
+        #expect(decisions[3].identity != nil)
+        #expect(decisions[6].identity != nil)
+        #expect(decisions[3].identity != decisions[6].identity)
+    }
+
+    @Test func resumedMidTurnShowsUnknownUntilNextWorkEvent() {
+        let (state, _) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(5, .sessionStarted, session: "A", occurredAtMs: 40),
+        ])
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .unknown)
+    }
+
+    @Test func helperFinishedWhileReplacedOrLeftListedDoesNotHoldBackCompletion() {
+        let (state1, decisions1) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .childSpawned, session: "A", occurredAtMs: 15, child: "c1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .childCompleted, session: "A", occurredAtMs: 25, child: "c1"),
+            claudeEvent(5, .sessionStarted, session: "A", occurredAtMs: 30),
+            claudeEvent(6, .turnStarted, session: "A", occurredAtMs: 31, turn: "T2"),
+            claudeEvent(7, .turnCompleted, session: "A", occurredAtMs: 40, turn: "T2"),
+        ])
+        #expect(decisions1.last?.disposition == .accepted)
+        #expect(claudePhase(state1) == .idle)
+
+        let (state2, decisions2) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .childSpawned, session: "A", occurredAtMs: 15, child: "c1"),
+            claudeEvent(4, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(6, .idleObserved, session: "A", occurredAtMs: 40),
+        ])
+        #expect(decisions2.last?.disposition == .accepted)
+        #expect(claudePhase(state2) == .idle)
+    }
+
+    @Test func openPermissionBeforeReplacementIsHeardAgainAfterReturn() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 100),
+            claudeEvent(2, .approvalRequested, session: "A", occurredAtMs: 1000, request: "r1", declaredPhase: .needsInput, nativeEvent: "PermissionRequest"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 2000),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 4000),
+            claudeEvent(5, .approvalRequested, session: "A", occurredAtMs: 7000, declaredPhase: .needsInput, nativeEvent: "Notification"),
+        ])
+        #expect(decisions.last?.disposition == .accepted)
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .needsInput)
+    }
+
+    @Test func newTurnFinishedWithDifferentTurnIdAfterReturnIsAccepted() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(5, .stateChanged, session: "A", occurredAtMs: 35, declaredPhase: .running),
+            claudeEvent(6, .turnCompleted, session: "A", occurredAtMs: 40, turn: "T3"),
+        ])
+        #expect(decisions.last?.disposition == .accepted)
+        #expect(claudePhase(state) == .idle)
+    }
+
+    @Test func answeringWaitAfterPriorFinishedTurnShowsRunning() {
+        let (state, _) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .turnCompleted, session: "A", occurredAtMs: 15, turn: "T1"),
+            claudeEvent(4, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(6, .approvalRequested, session: "A", occurredAtMs: 35, turn: "T2", request: "r2"),
+            claudeEvent(7, .attentionResolved, session: "A", occurredAtMs: 40, request: "r2"),
+        ])
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .running)
+    }
+
+    @Test func replacedSessionsRealEndIsSupersededEndAndLeavesOwnerUntouched() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .turnStarted, session: "B", occurredAtMs: 25, turn: "T9"),
+            claudeEvent(5, .sessionEnded, session: "A", occurredAtMs: 30),
+        ])
+        #expect(decisions.last?.disposition.rawValue == "supersededEnd")
+        #expect(decisions.last?.invalidatedCorrelationKeys.isEmpty == true)
+        #expect(claudeOwner(state) == "B")
+        #expect(claudePhase(state) == .running)
+    }
+
+    @Test func sessionEndedBeforeOrWhileReplacedStaysEndedAndRejectsOlderTurn() {
+        let (beforeState, _) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .sessionEnded, session: "A", occurredAtMs: 12),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "B", occurredAtMs: 30),
+            claudeEvent(5, .stateChanged, session: "A", occurredAtMs: 35, declaredPhase: .running),
+        ])
+        #expect(claudeOwner(beforeState) == nil)
+
+        for doubledEnd in [false, true] {
+            let ends = doubledEnd
+                ? [claudeEvent(4, .sessionEnded, session: "A", occurredAtMs: 25),
+                   claudeEvent(5, .sessionEnded, session: "A", occurredAtMs: 25),
+                   claudeEvent(6, .sessionEnded, session: "B", occurredAtMs: 40)]
+                : [claudeEvent(4, .sessionEnded, session: "A", occurredAtMs: 25),
+                   claudeEvent(6, .sessionEnded, session: "B", occurredAtMs: 40)]
+            let (whileState, _) = foldLikeTheApp([
+                claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+                claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+                claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            ] + ends + [
+                claudeEvent(8, .stateChanged, session: "A", occurredAtMs: 45, declaredPhase: .running),
+            ])
+            #expect(claudeOwner(whileState) == nil)
+        }
+
+        let (lateTurnState, lateTurnDecisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionEnded, session: "A", occurredAtMs: 45),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 50),
+            claudeEvent(6, .turnStarted, session: "A", occurredAtMs: 44, turn: "T2"),
+        ])
+        #expect(claudeOwner(lateTurnState) == nil)
+        #expect(lateTurnDecisions.last?.disposition == .stale)
+    }
+
+    @Test func endOlderThanSessionsOwnLastEventIsStaleAndSessionStillReturns() {
+        let (state, decisions) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 20, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 30),
+            claudeEvent(4, .sessionEnded, session: "A", occurredAtMs: 15),
+            claudeEvent(5, .sessionEnded, session: "B", occurredAtMs: 40),
+            claudeEvent(6, .stateChanged, session: "A", occurredAtMs: 50, declaredPhase: .running),
+        ])
+        #expect(decisions[3].disposition == .stale)
+        #expect(claudeOwner(state) == "A")
+        #expect(claudePhase(state) == .running)
+    }
+
+    @Test func movedAndReplacedClaudeSessionIsNeverLiveOnTwoPanesAndCanReturn() {
+        let other = Self.secondSurface
+        let (movedAndReplaced, decisions1) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, surfaceId: other, turn: "T1"),
+            claudeEvent(3, .sessionEnded, session: "A", occurredAtMs: 12, surfaceId: other),
+            claudeEvent(4, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(5, .sessionStarted, session: "A", occurredAtMs: 30),
+            claudeEvent(6, .turnStarted, session: "A", occurredAtMs: 31, turn: "T2"),
+        ])
+        #expect(decisions1[4].disposition != .stale)
+        #expect(decisions1[5].disposition != .stale)
+        #expect(claudeOwner(movedAndReplaced) == "A")
+        #expect(claudeOwner(movedAndReplaced, surfaceId: other) == nil)
+
+        let (movedWhileReplaced, _) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionStarted, session: "A", occurredAtMs: 30, surfaceId: other),
+            claudeEvent(5, .turnStarted, session: "A", occurredAtMs: 31, surfaceId: other, turn: "T2"),
+            claudeEvent(6, .sessionEnded, session: "B", occurredAtMs: 40),
+        ])
+        #expect(claudeOwner(movedWhileReplaced) == nil)
+        #expect(claudeOwner(movedWhileReplaced, surfaceId: other) == "A")
+
+        let (heardElsewhereThenEnded, _) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "B", occurredAtMs: 20),
+            claudeEvent(4, .sessionStarted, session: "A", occurredAtMs: 30, surfaceId: other),
+            claudeEvent(5, .sessionEnded, session: "A", occurredAtMs: 35, surfaceId: other),
+            claudeEvent(6, .sessionEnded, session: "B", occurredAtMs: 40),
+            claudeEvent(7, .stateChanged, session: "A", occurredAtMs: 45, declaredPhase: .running),
+        ])
+        #expect(claudeOwner(heardElsewhereThenEnded) == nil)
+        #expect(claudeOwner(heardElsewhereThenEnded, surfaceId: other) == nil)
+
+        let (backToEarlier, decisions2) = foldLikeTheApp([
+            claudeEvent(1, .sessionStarted, session: "A", occurredAtMs: 10),
+            claudeEvent(2, .turnStarted, session: "A", occurredAtMs: 11, turn: "T1"),
+            claudeEvent(3, .sessionStarted, session: "A", occurredAtMs: 20, surfaceId: other),
+            claudeEvent(4, .sessionStarted, session: "B", occurredAtMs: 30, surfaceId: other),
+            claudeEvent(5, .sessionStarted, session: "A", occurredAtMs: 40),
+            claudeEvent(6, .turnStarted, session: "A", occurredAtMs: 41, turn: "T2"),
+        ])
+        #expect(decisions2[4].disposition != .stale)
+        #expect(decisions2[5].disposition != .stale)
+        #expect(claudeOwner(backToEarlier) == "A")
+        #expect(claudeOwner(backToEarlier, surfaceId: other) == "B")
+    }
+
+    @Test func nonClaudeRetiredSessionStartStaysRefusedAfterEndingElsewhere() {
+        let other = Self.secondSurface
+        let state = fold([
+            event(1, .sessionStarted, session: "A", agentKey: "codex", source: "codex", surfaceId: surface, occurredAtMs: 10),
+            event(2, .turnStarted, session: "A", agentKey: "codex", source: "codex", surfaceId: other, occurredAtMs: 20),
+            event(3, .sessionEnded, session: "A", agentKey: "codex", source: "codex", surfaceId: other, occurredAtMs: 30),
+            event(4, .sessionStarted, session: "A", agentKey: "codex", source: "codex", surfaceId: surface, occurredAtMs: 40),
+        ])
+        #expect(state.newestLiveSession(surfaceId: surface, agentKey: "codex") == nil)
     }
 
     /// A live session that Claude Code compacts sends SessionStart again (`source: "compact"`)

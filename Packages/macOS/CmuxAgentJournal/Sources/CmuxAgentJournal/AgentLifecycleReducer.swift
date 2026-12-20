@@ -46,9 +46,14 @@ public struct AgentLifecycleReducer: Sendable {
         }
         let agentKey = event.agentKey
         let sessionKey = AgentLifecycleReducerState.sessionKey(for: event.draft)
+        if event.draft.kind == .sessionEnded, // (cm-128.26)
+           state.isInterrupted(surfaceId: surfaceId, agentKey: agentKey, sessionKey: sessionKey) {
+            state.endInterruption(surfaceId: surfaceId, agentKey: agentKey, sessionKey: sessionKey)
+            return false
+        }
         if let boundary = state.sessionBoundary(surfaceId: surfaceId, agentKey: agentKey),
            boundary.sessionKey != sessionKey {
-            if event.draft.kind != .sessionStarted || event.sequence <= boundary.sequence {
+            if event.draft.kind == .sessionStarted ? event.sequence <= boundary.sequence : !boundary.ended { // (cm-128.26)
                 return false
             }
         }
@@ -57,14 +62,13 @@ public struct AgentLifecycleReducer: Sendable {
             return false
         }
         if event.draft.kind == .sessionStarted,
-           state.isRetired(surfaceId: surfaceId, agentKey: agentKey, sessionKey: sessionKey) {
-            // A newer owner already retired this session at this surface. A
-            // late start cannot reopen the old projection or its StopFailure.
-            // A projection on another surface is the deliberate move-back
-            // case, so it may establish ownership here again. A projection
-            // that was itself retired by a later move remains recoverable;
-            // an ended projection or one superseded by a different session
-            // does not.
+           state.isRetired(surfaceId: surfaceId, agentKey: agentKey, sessionKey: sessionKey),
+           !event.draft.sessionStartOwnsSurface { // (cm-128.26)
+            // For non-Claude agents whose starts don't own the pane, a retired
+            // projection cannot reopen on this surface unless it still has a
+            // recoverable projection elsewhere (move-back). Claude skips this
+            // gate because `AgentNotificationReconciler` is the authority that
+            // refuses late Claude starts before the reducer sees them. (cm-128.26)
             let hasRecoverableProjectionElsewhere = state.sessionLocations(
                 agentKey: agentKey,
                 sessionKey: sessionKey
@@ -125,6 +129,7 @@ public struct AgentLifecycleReducer: Sendable {
                 // restart.
                 for existingSessionKey in state.sessionKeys(surfaceId: surfaceId, agentKey: agentKey)
                     where existingSessionKey != sessionKey {
+                    state.noteInterruption(surfaceId: surfaceId, agentKey: agentKey, sessionKey: existingSessionKey) // (cm-128.26)
                     state.retire(
                         surfaceId: surfaceId,
                         agentKey: agentKey,
@@ -159,9 +164,11 @@ public struct AgentLifecycleReducer: Sendable {
                 at: event.sequence
             )
         }
+        let returning = state.isInterrupted(surfaceId: surfaceId, agentKey: agentKey, sessionKey: sessionKey) // (cm-128.26)
+        state.endInterruption(surfaceId: surfaceId, agentKey: agentKey, sessionKey: sessionKey) // (cm-128.26)
         let next = AgentSessionLifecycleState(
             phase: transition.phase,
-            ended: transition.ended,
+            ended: transition.ended && !returning, // (cm-128.26)
             lastSequence: event.sequence,
             lastOccurredAtMs: max(previous?.lastOccurredAtMs ?? 0, event.draft.occurredAtMs),
             // A signal that leaves an error standing (a helper's stop, an idle observation) keeps the usage limit it
@@ -176,6 +183,9 @@ public struct AgentLifecycleReducer: Sendable {
             sessionKey: sessionKey,
             state: next
         )
+        if event.draft.kind == .sessionEnded { // (cm-128.26)
+            state.releaseBoundary(surfaceId: surfaceId, agentKey: agentKey, owner: sessionKey)
+        }
         let combinedAfter = state.combinedPhase(surfaceId: surfaceId, agentKey: agentKey)
         return combinedBefore != combinedAfter
     }
