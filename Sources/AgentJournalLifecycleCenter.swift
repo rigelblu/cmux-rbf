@@ -161,7 +161,7 @@ final class AgentJournalLifecycleCenter: Sendable {
                 }
                 // Live events only: the startup replay folds history through
                 // its own path, so restoring a session never types `continue`.
-                if decision.disposition != .stale {
+                if decision.disposition != .stale, decision.disposition != .supersededEnd { // (cm-128.26)
                     await MainActor.run { AgentAutoResumeCoordinator.shared.observe(canonical.draft) }
                 }
                 Self.clearInvalidatedNotifications(canonical, decision: decision)

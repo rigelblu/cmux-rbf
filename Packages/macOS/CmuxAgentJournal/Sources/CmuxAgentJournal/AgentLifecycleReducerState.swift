@@ -8,6 +8,7 @@ public struct AgentLifecycleReducerState: Sendable, Equatable {
     struct SessionBoundary: Sendable, Equatable {
         let sessionKey: String
         let sequence: Int64
+        var ended = false // (cm-128.26)
     }
     /// `surfaceId → agentKey → sessionKey → state`.
     public private(set) var sessions: [String: [String: [String: AgentSessionLifecycleState]]]
@@ -19,6 +20,9 @@ public struct AgentLifecycleReducerState: Sendable, Equatable {
     /// from these sessions cannot resurrect an old error after recovery.
     public private(set) var retiredSessions: [String: [String: [String: Int64]]]
     var sessionBoundaries: [String: [String: SessionBoundary]]
+    /// Claude sessions another session's start replaced while they hadn't ended: each comes back with its next event once the
+    /// pane's owner ends. `surfaceId → agentKey → sessionKeys`. (cm-128.26)
+    var interruptedSessions: [String: [String: Set<String>]] = [:]
 
     /// Bound on retained unattributed diagnostics.
     public static let maximumRetainedUnattributedEvents = 256
@@ -168,6 +172,26 @@ public struct AgentLifecycleReducerState: Sendable, Equatable {
 
     mutating func unretire(surfaceId: String, agentKey: String, sessionKey: String) {
         retiredSessions[surfaceId]?[agentKey]?.removeValue(forKey: sessionKey)
+    }
+
+    // (cm-128.26)
+    mutating func noteInterruption(surfaceId: String, agentKey: String, sessionKey: String) {
+        guard sessions[surfaceId]?[agentKey]?[sessionKey]?.ended == false else { return }
+        interruptedSessions[surfaceId, default: [:]][agentKey, default: []].insert(sessionKey)
+    }
+
+    func isInterrupted(surfaceId: String, agentKey: String, sessionKey: String) -> Bool {
+        interruptedSessions[surfaceId]?[agentKey]?.contains(sessionKey) == true
+    }
+
+    mutating func endInterruption(surfaceId: String, agentKey: String, sessionKey: String) {
+        interruptedSessions[surfaceId]?[agentKey]?.remove(sessionKey)
+    }
+
+    mutating func releaseBoundary(surfaceId: String, agentKey: String, owner: String) {
+        guard sessionBoundaries[surfaceId]?[agentKey]?.sessionKey == owner else { return }
+        sessionBoundaries[surfaceId]?[agentKey]?.ended = true
+        retiredSessions[surfaceId]?.removeValue(forKey: agentKey)
     }
 
     func sessionLocations(agentKey: String, sessionKey: String) -> [(surfaceId: String, state: AgentSessionLifecycleState)] {

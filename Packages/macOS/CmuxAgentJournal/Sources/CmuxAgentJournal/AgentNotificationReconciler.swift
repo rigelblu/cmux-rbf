@@ -34,6 +34,12 @@ public struct AgentNotificationReconciler: Sendable {
     private struct SessionBoundary: Sendable {
         let sessionKey: String
         let sequence: Int64
+        let startedAtMs: Int64 // (cm-128.26)
+        var ended = false // (cm-128.26)
+        /// Sessions this owner's start superseded. They come back when the
+        /// owner ends, because the pane's own agent can outlive a session
+        /// that briefly claimed its surface (#49646, cm-128.26).
+        var supersededKeys: Set<String> = []
     }
 
     private struct Session: Sendable {
@@ -46,6 +52,13 @@ public struct AgentNotificationReconciler: Sendable {
         /// SessionStart ownership boundary.
         var retiredSurfaceIDs: Set<String> = []
         var superseded = false
+        /// When the start that superseded this session happened. A later
+        /// SessionStart from this session is the agent starting again, not a
+        /// delayed hook, and takes the pane back (#49646, cm-128.26).
+        var supersededAtMs: Int64 = -1
+        /// Whether the session had ended before it was superseded, restored
+        /// when the superseding session ends (#49646, cm-128.26).
+        var endedBeforeSupersede = false
         var turn: String = "initial"
         var nativeTurn: String?
         var seenTurns: Set<String> = []
@@ -81,6 +94,20 @@ public struct AgentNotificationReconciler: Sendable {
         var completionTurns: [String: String] = [:]
         /// The newest Feed-backed wait of this Claude session, for recognising its late reminder. (cm-128.1)
         var latestFeedAttention: (identity: String, occurredAtMs: Int64)?
+
+        /// Nothing this session did while another had its pane was heard, so what cmux remembers of its work is out of date: it
+        /// comes back like a session cmux hasn't seen, keeping only the sets that stop a repeat. Its last completion needs no
+        /// reset: the replacement emptied `delivered`, so no reminder can name it as a repeat. (cm-128.26)
+        mutating func startOver(turn: String) {
+            superseded = false
+            supersededAtMs = -1
+            phase = .unknown
+            self.turn = turn
+            nativeTurn = nil
+            rootStopped = false
+            children.removeAll()
+            latestFeedAttention = nil
+        }
 
         /// The agent continues after the user's decision: a settled turn is live again.
         mutating func resumeWork() {
@@ -143,10 +170,23 @@ public struct AgentNotificationReconciler: Sendable {
         guard !draft.isSubagent else { return .init(.subagent) }
         let sessionKey = Self.key([draft.source, sessionID])
         let boundaryKey = Self.surfaceAgentKey(surfaceID: draft.surfaceId!, agentKey: draft.agentKey)
+        // (cm-128.26)
+        if draft.kind == .sessionEnded, draft.detail != "superseded-stale", var replaced = sessions[sessionKey],
+           replaced.superseded, replaced.surfaceID == draft.surfaceId, draft.occurredAtMs >= replaced.occurredAtMs {
+            replaced.endedBeforeSupersede = true
+            replaced.occurredAtMs = draft.occurredAtMs
+            sessions[sessionKey] = replaced
+            return .init(.supersededEnd)
+        }
         if let boundary = sessionBoundaries[boundaryKey], boundary.sessionKey != sessionKey {
-            // The lifecycle reducer's per-surface boundary is the authority:
-            // an older session cannot invalidate a newer owner's receipts.
-            if draft.kind != .sessionStarted || event.sequence <= boundary.sequence {
+            // The notifications layer is the authority for Claude starts: an older
+            // or same-timestamp start is refused here, and the reducer relies on
+            // that gate because it never sees `.stale` events. (cm-128.26)
+            if draft.kind == .sessionStarted {
+                if event.sequence <= boundary.sequence || draft.occurredAtMs <= boundary.startedAtMs {
+                    return .init(.stale)
+                }
+            } else if !boundary.ended {
                 return .init(.stale)
             }
         }
@@ -157,20 +197,30 @@ public struct AgentNotificationReconciler: Sendable {
             return .init(.stale)
         }
         if draft.kind == .sessionStarted,
-           sessions[sessionKey]?.superseded == true {
-            // Session boundaries are one-way. A late start from a retired
-            // identity must not make it current again or invalidate the
-            // receipts of the replacement owner.
+           let existing = sessions[sessionKey], existing.superseded,
+           draft.occurredAtMs <= existing.supersededAtMs { // (#49646, cm-128.26)
+            // A late start from a retired identity, older than the start that
+            // replaced it, must not make it current again or invalidate the
+            // receipts of the replacement owner. A newer start is the agent
+            // starting again and owns the pane like any other start.
             return .init(.stale)
         }
         var boundaryInvalidations: [String] = []
+        var newlySupersededKeys: Set<String> = [] // (#49646, cm-128.26)
         if draft.kind == .sessionStarted, draft.sessionStartOwnsSurface {
             // A new session boundary supersedes every older session that was
             // attached to this pane. Release their delivered notifications
             // through the same correlation-key path as attention resolution.
             let indexedKeys = sessionKeysBySurfaceAndAgent[boundaryKey, default: []]
+            // Sessions the previous owner superseded stay owed to the pane, so
+            // a chain of short-lived claimants still hands the pane back. (#49646, cm-128.26)
+            newlySupersededKeys = sessionBoundaries[boundaryKey]?.supersededKeys
+                .subtracting([sessionKey]) ?? []
             for key in indexedKeys where key != sessionKey {
                 guard var candidate = sessions[key] else { continue }
+                newlySupersededKeys.insert(key) // (#49646, cm-128.26)
+                candidate.endedBeforeSupersede = candidate.ended // (#49646, cm-128.26)
+                candidate.supersededAtMs = draft.occurredAtMs // (#49646, cm-128.26)
                 boundaryInvalidations.append(contentsOf: candidate.delivered.values)
                 candidate.delivered.removeAll()
                 candidate.deliveredSurfaceIDs.removeAll()
@@ -572,10 +622,13 @@ public struct AgentNotificationReconciler: Sendable {
             if session.ended { session.phase = .unknown; session.nativeTurn = nil }
             session.ended = false
             session.superseded = false
+            session.supersededAtMs = -1 // (#49646, cm-128.26)
             if draft.sessionStartOwnsSurface {
                 sessionBoundaries[boundaryKey] = SessionBoundary(
                     sessionKey: sessionKey,
-                    sequence: event.sequence
+                    sequence: event.sequence,
+                    startedAtMs: draft.occurredAtMs, // (cm-128.26)
+                    supersededKeys: newlySupersededKeys // (#49646, cm-128.26)
                 )
             }
         case .turnStarted:
@@ -619,6 +672,11 @@ public struct AgentNotificationReconciler: Sendable {
         case .sessionEnded:
             session.ended = true
             session.watching = false
+            if let boundary = sessionBoundaries[boundaryKey], boundary.sessionKey == sessionKey { // (#49646, cm-128.26)
+                sessionBoundaries[boundaryKey]?.ended = true
+                sessionBoundaries[boundaryKey]?.supersededKeys = [] // bounds memory
+                restoreSuperseded(boundary.supersededKeys, indexKey: boundaryKey, turn: draft.eventId)
+            }
         case .stateChanged:
             if draft.declaredPhase == .running || draft.declaredPhase == .unknown { session.watching = false }
             if draft.declaredPhase == .running {
@@ -750,6 +808,20 @@ public struct AgentNotificationReconciler: Sendable {
     /// Names the bounded index and lifecycle boundary for one pane/agent pair.
     private static func surfaceAgentKey(surfaceID: String, agentKey: String) -> String {
         key([surfaceID, agentKey])
+    }
+
+    /// Returns sessions a departed boundary owner superseded to the pane.
+    /// Their released receipts stay released; only their ability to notify
+    /// comes back. A session that has since moved or started again is left alone. (#49646, cm-128.26)
+    private mutating func restoreSuperseded(_ keys: Set<String>, indexKey: String, turn: String) {
+        for key in keys {
+            guard var candidate = sessions[key], candidate.superseded,
+                  let surfaceID = candidate.surfaceID, let agentKey = candidate.agentKey,
+                  Self.surfaceAgentKey(surfaceID: surfaceID, agentKey: agentKey) == indexKey else { continue }
+            candidate.startOver(turn: turn)
+            candidate.ended = candidate.endedBeforeSupersede
+            storeSession(candidate, for: key, indexKey: indexKey)
+        }
     }
 
     /// Persists a session and keeps the bounded surface index in sync.
