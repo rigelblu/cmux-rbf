@@ -232,6 +232,7 @@ extension ShortcutAction {
         case .browserForward: return "Forward"
         case .browserReload: return "Reload Page"
         case .browserHardReload: return String(localized: "menu.view.hardRefresh", defaultValue: "Hard Refresh")
+        case .openBrowserInDefaultBrowser: return String(localized: "command.browserOpenDefault.title", defaultValue: "Open Current Page in Default Browser") // cmux-rbf (#cm-154)
         case .browserZoomIn: return "Zoom In"
         case .browserZoomOut: return "Zoom Out"
         case .browserZoomReset: return "Actual Size"

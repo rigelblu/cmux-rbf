@@ -1,4 +1,5 @@
 import CmuxCommandPalette
+import CmuxSettings
 import CmuxSidebar
 import CmuxWorkspaces
 import Foundation
@@ -285,6 +286,74 @@ final class RightSidebarCommandPaletteTests: XCTestCase {
         XCTAssertEqual(workspace.bonsplitController.focusedPaneId, initialPaneID)
 
         XCTAssertFalse(AppDelegate.moveMainAreaPaneFocus(.next, tabManager: nil, window: nil))
+    }
+
+    // cmux-rbf (#cm-154)
+    @MainActor
+    func testOpenBrowserInDefaultBrowserShortcutDefaultsContextAndPaletteMapping() throws {
+        let action = KeyboardShortcutSettings.Action.openBrowserInDefaultBrowser
+        let expectedLabel = String(
+            localized: "command.browserOpenDefault.title",
+            defaultValue: "Open Current Page in Default Browser"
+        )
+        XCTAssertEqual(action.rawValue, "openBrowserInDefaultBrowser")
+        XCTAssertEqual(action.defaultShortcut, .unbound)
+        XCTAssertEqual(action.label, expectedLabel)
+        XCTAssertEqual(action.shortcutContext, .browserPanel)
+        XCTAssertEqual(action.dockShortcutRoutingDisposition, .focusResolved)
+        XCTAssertTrue(KeyboardShortcutSettings.settingsVisibleActions.contains(action))
+
+        let settingsAction = try XCTUnwrap(ShortcutAction(rawValue: action.rawValue))
+        XCTAssertNil(settingsAction.defaultShortcut)
+        XCTAssertEqual(settingsAction.displayName, expectedLabel)
+        XCTAssertEqual(settingsAction.group, .browser)
+        XCTAssertEqual(settingsAction.defaultFocusWhenClause, .atom(.browserFocus))
+        XCTAssertTrue(ShortcutAction.settingsVisibleActions.contains(settingsAction))
+
+        XCTAssertEqual(
+            ContentView.commandPaletteShortcutAction(forCommandID: "palette.browserOpenDefault"),
+            .openBrowserInDefaultBrowser
+        )
+
+        let defaults = UserDefaults.standard
+        let originalValue = defaults.object(forKey: action.defaultsKey)
+        let originalSettingsFileStore = KeyboardShortcutSettings.settingsFileStore
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cm154-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        KeyboardShortcutSettings.settingsFileStore = KeyboardShortcutSettingsFileStore(
+            primaryPath: tempDir.appendingPathComponent("cmux.json", isDirectory: false).path,
+            fallbackPath: nil,
+            startWatching: false
+        )
+        defer {
+            if let originalValue {
+                defaults.set(originalValue, forKey: action.defaultsKey)
+                NotificationCenter.default.post(
+                    name: KeyboardShortcutSettings.didChangeNotification,
+                    object: nil,
+                    userInfo: [KeyboardShortcutSettings.actionUserInfoKey: action.rawValue]
+                )
+            } else {
+                KeyboardShortcutSettings.resetShortcut(for: action)
+            }
+            KeyboardShortcutSettings.settingsFileStore = originalSettingsFileStore
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let customShortcut = StoredShortcut(key: "o", command: true, shift: false, option: true, control: false)
+        KeyboardShortcutSettings.setShortcut(customShortcut, for: action)
+        XCTAssertEqual(KeyboardShortcutSettings.shortcut(for: action), customShortcut)
+
+        var browserContext = CommandPaletteContextSnapshot()
+        browserContext.setBool(CommandPaletteContextKeys.panelIsBrowser, true)
+        var nonBrowserContext = CommandPaletteContextSnapshot()
+        nonBrowserContext.setBool(CommandPaletteContextKeys.panelIsBrowser, false)
+        XCTAssertTrue(action.shortcutContext.isAvailable(commandPaletteContext: browserContext))
+        XCTAssertFalse(action.shortcutContext.isAvailable(commandPaletteContext: nonBrowserContext))
+
+        KeyboardShortcutSettings.resetShortcut(for: action)
+        XCTAssertEqual(KeyboardShortcutSettings.shortcut(for: action), .unbound)
     }
 
     private func withSavedBetaFeatureDefaults(_ body: () throws -> Void) rethrows {

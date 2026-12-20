@@ -832,6 +832,12 @@ export const shortcutCategories: ShortcutCategory[] = [
         note: { en: "Gives the focused web page first claim on shortcuts. Press Esc twice to exit.", ja: "フォーカス中のWebページにショートカットの優先権を渡します。Escを2回押すと終了します。" },
       },
       {
+        id: "openBrowserInDefaultBrowser",
+        combos: [],
+        description: { en: "Open current page in default browser", ja: "現在のページをデフォルトブラウザで開く" },
+        note: { en: "unbound by default", ja: "デフォルトでは未割り当て" },
+      },
+      {
         id: "toggleBrowserDesignMode",
         combos: [["⌃", "⌥", "⌘", "D"]],
         description: { en: "Toggle browser design mode", ja: "ブラウザデザインモードを切り替え" },

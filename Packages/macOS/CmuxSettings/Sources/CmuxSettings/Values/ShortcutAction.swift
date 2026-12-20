@@ -216,6 +216,8 @@ public enum ShortcutAction: String, CaseIterable, Sendable, Hashable, SettingCod
     case browserReload
     /// Hard refreshes the focused browser pane, bypassing WebKit's cache.
     case browserHardReload
+    /// Opens the focused browser pane's current page in the system default browser.
+    case openBrowserInDefaultBrowser // cmux-rbf (#cm-154)
     case browserZoomIn
     case browserZoomOut
     case browserZoomReset
@@ -361,6 +363,7 @@ extension ShortcutAction {
         case .focusHistoryBack, .focusHistoryForward:
             return .not(.atom(.browserFocus))
         case .browserBack, .browserForward, .browserReload, .browserHardReload,
+             .openBrowserInDefaultBrowser, // cmux-rbf (#cm-154)
              .toggleBrowserDeveloperTools, .showBrowserJavaScriptConsole, .toggleBrowserFocusMode,
              .toggleBrowserDesignMode, .diffViewerOpenFileSearch, .diffViewerNextFile,
              .diffViewerPreviousFile, .diffViewerNextHunk, .diffViewerPreviousHunk,
