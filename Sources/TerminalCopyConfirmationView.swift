@@ -45,7 +45,7 @@ extension GhosttySurfaceScrollView {
     }
 }
 
-/// Shows "Copied to clipboard" at the bottom center of a terminal pane.
+/// Shows "Copied to clipboard" at the bottom center of a terminal or browser pane.
 @MainActor
 final class TerminalCopyConfirmationView: NSView {
     private static let bottomInset: CGFloat = 12
@@ -54,7 +54,17 @@ final class TerminalCopyConfirmationView: NSView {
     private static let fadeOutDuration: TimeInterval = 0.3
 
     private let hostingView = NSHostingView(rootView: CopyConfirmationCapsule(accent: .accentColor))
+    private let respectsReduceMotion: Bool // cmux-rbf #cm-155: scoped to browser slot; terminal panes keep default false.
+    var reduceMotionProvider: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion } // cmux-rbf #cm-155
     private var hideTask: Task<Void, Never>?
+
+    var effectiveFadeInDuration: TimeInterval {
+        (respectsReduceMotion && reduceMotionProvider()) ? 0 : Self.fadeInDuration
+    }
+
+    var effectiveFadeOutDuration: TimeInterval {
+        (respectsReduceMotion && reduceMotionProvider()) ? 0 : Self.fadeOutDuration
+    }
 
     override var acceptsFirstResponder: Bool { false }
 
@@ -62,7 +72,12 @@ final class TerminalCopyConfirmationView: NSView {
         nil
     }
 
-    override init(frame frameRect: NSRect) {
+    convenience override init(frame frameRect: NSRect) {
+        self.init(frame: frameRect, respectsReduceMotion: false)
+    }
+
+    init(frame frameRect: NSRect, respectsReduceMotion: Bool) {
+        self.respectsReduceMotion = respectsReduceMotion
         super.init(frame: frameRect)
         isHidden = true
         hostingView.translatesAutoresizingMaskIntoConstraints = false
@@ -91,9 +106,14 @@ final class TerminalCopyConfirmationView: NSView {
         hostingView.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         hostingView.rootView = CopyConfirmationCapsule(accent: Self.accent())
         isHidden = false
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Self.fadeInDuration
-            hostingView.animator().alphaValue = 1
+        let duration = effectiveFadeInDuration
+        if duration > 0 {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                hostingView.animator().alphaValue = 1
+            }
+        } else {
+            hostingView.alphaValue = 1
         }
         NSAccessibility.post(
             element: NSApp as Any,
@@ -112,16 +132,34 @@ final class TerminalCopyConfirmationView: NSView {
         }
     }
 
-    private func hide() {
+    // cmux-rbf #cm-155: instant hide on browser-slot reuse or hide without removing the view (#cm-143 fullscreen safety).
+    func hideImmediately() {
+        hideTask?.cancel()
+        hideTask = nil
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = Self.fadeOutDuration
+            context.duration = 0
             hostingView.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                // A copy during the fade restarted the capsule; keep it.
-                guard let self, self.hostingView.alphaValue == 0 else { return }
-                self.isHidden = true
+        }
+        hostingView.alphaValue = 0
+        isHidden = true
+    }
+
+    private func hide() {
+        let duration = effectiveFadeOutDuration
+        if duration > 0 {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                hostingView.animator().alphaValue = 0
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    // A copy during the fade restarted the capsule; keep it.
+                    guard let self, self.hostingView.alphaValue == 0 else { return }
+                    self.isHidden = true
+                }
             }
+        } else {
+            hostingView.alphaValue = 0
+            isHidden = true
         }
     }
 

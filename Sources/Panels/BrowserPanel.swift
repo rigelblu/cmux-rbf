@@ -3910,6 +3910,7 @@ final class BrowserPanel: Panel, ObservableObject {
                 return
             }
             self.applyAgentPaneDotsAfterNavigationFinish(on: webView) // cmux-rbf #cm-126.24: a page back from WebKit's cache runs no document-start script.
+            self.applyAgentPaneCopyOnSelectAfterNavigationFinish(on: webView) // cmux-rbf #cm-155: same for a page back from WebKit's cache.
             if self.navigationDelegate?.activeErrorPageDisplayURL == nil {
                 self.cloudAccess.didFinish(url: webView.url)
             }
@@ -9822,6 +9823,7 @@ extension BrowserPanel {
         )
         applyAgentPaneDotsIfNeeded() // cmux-rbf #cm-126.24: the dots follow the same entrances as the theme.
         applyAgentPaneRecordBridgeIfNeeded() // cmux-rbf #cm-126.34: so does the Record button's handler.
+        applyAgentPaneCopyOnSelectIfNeeded() // cmux-rbf #cm-155: so does pointer-selection auto-copy.
     }
 
     private func scheduleDeveloperToolsRestoreRetry() {
