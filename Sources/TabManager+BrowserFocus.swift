@@ -172,31 +172,44 @@ extension TabManager {
         return changed
     }
 
+    // cmux-rbf (#cm-150): include visible per-window Dock stores alongside workspace-local Docks.
+    private var allZoomDockStores: [DockSplitStore] {
+        var seen: Set<ObjectIdentifier> = []
+        var stores: [DockSplitStore] = []
+        func appendIfNew(_ store: DockSplitStore?) {
+            guard let store, seen.insert(ObjectIdentifier(store)).inserted else { return }
+            stores.append(store)
+        }
+        for store in liveWindowDockStores {
+            appendIfNew(store)
+        }
+        appendIfNew(AppDelegate.shared?.existingWindowDock(for: self))
+        for workspace in tabs {
+            appendIfNew(workspace._dockSplit)
+        }
+        return stores
+    }
+
+    private static func isPanelZoomAdjusted(_ panel: any Panel) -> Bool {
+        if let terminal = panel as? TerminalPanel {
+            return terminal.isFontSizeAdjusted
+        }
+        if let browser = panel as? BrowserPanel {
+            return browser.isPageZoomAdjusted
+        }
+        if let markdown = panel as? MarkdownPanel {
+            return markdown.isFontSizeAdjusted
+        }
+        if let preview = panel as? FilePreviewPanel {
+            return preview.isTextPreviewZoomed
+        }
+        return false
+    }
+
     var hasAnyZoomedPane: Bool {
         for workspace in tabs {
-            for panel in workspace.panels.values {
-                if let terminal = panel as? TerminalPanel, terminal.isFontSizeAdjusted {
-                    return true
-                }
-                if let browser = panel as? BrowserPanel, browser.isPageZoomAdjusted {
-                    return true
-                }
-                if let markdown = panel as? MarkdownPanel, markdown.isFontSizeAdjusted {
-                    return true
-                }
-                if let preview = panel as? FilePreviewPanel, preview.isTextPreviewZoomed {
-                    return true
-                }
-            }
-            if let dock = workspace._dockSplit {
-                for panel in dock.panels.values {
-                    if let terminal = panel as? TerminalPanel, terminal.isFontSizeAdjusted {
-                        return true
-                    }
-                    if let browser = panel as? BrowserPanel, browser.isPageZoomAdjusted {
-                        return true
-                    }
-                }
+            if workspace.panels.values.contains(where: Self.isPanelZoomAdjusted) {
+                return true
             }
             for mirror in workspace.remoteTmuxWindowMirrors.values {
                 for panel in mirror.panelsByPaneId.values {
@@ -204,6 +217,11 @@ extension TabManager {
                         return true
                     }
                 }
+            }
+        }
+        for dock in allZoomDockStores { // cmux-rbf (#cm-150)
+            if dock.panels.values.contains(where: Self.isPanelZoomAdjusted) {
+                return true
             }
         }
         return false
@@ -231,12 +249,25 @@ extension TabManager {
                     }
                 }
             }
-            if let dock = workspace._dockSplit {
-                for panel in dock.panels.values {
-                    if let browser = panel as? BrowserPanel, browser.isPageZoomAdjusted {
-                        if browser.resetZoom() {
-                            didReset = true
-                        }
+        }
+        for dock in allZoomDockStores { // cmux-rbf (#cm-150)
+            for panel in dock.panels.values {
+                if let terminal = panel as? TerminalPanel, terminal.isFontSizeAdjusted {
+                    if terminal.resetZoom() {
+                        NotificationCenter.default.post(name: .paneZoomDidChange, object: terminal)
+                        didReset = true
+                    }
+                } else if let browser = panel as? BrowserPanel, browser.isPageZoomAdjusted {
+                    if browser.resetZoom() {
+                        didReset = true
+                    }
+                } else if let markdown = panel as? MarkdownPanel, markdown.isFontSizeAdjusted {
+                    if markdown.resetZoom() {
+                        didReset = true
+                    }
+                } else if let preview = panel as? FilePreviewPanel, preview.isTextPreviewZoomed {
+                    if preview.resetTextPreviewZoom() {
+                        didReset = true
                     }
                 }
             }

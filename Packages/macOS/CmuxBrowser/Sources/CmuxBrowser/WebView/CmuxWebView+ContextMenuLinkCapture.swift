@@ -185,11 +185,13 @@ extension CmuxWebView {
     /// WKWebView is a flipped view on macOS, so view-local points are already
     /// top-left-origin and must not be flipped again (re-flipping mirrored the
     /// hit test vertically, which is how the fallback used to resolve a link
-    /// on the opposite side of the page). `pageZoom` scales CSS pixels
-    /// relative to view points, so on a zoomed page the division is required
-    /// or the hit test lands on the wrong element.
+    /// on the opposite side of the page). Both `pageZoom` and optical
+    /// `magnification` scale CSS pixels relative to view points, so dividing by
+    /// `pageZoom * magnification` keeps hit tests aligned on zoomed pages.
     public func cssViewportPoint(for point: NSPoint) -> CGPoint {
-        let zoom = pageZoom > 0 ? pageZoom : 1
+        let pageScale = pageZoom.isFinite && pageZoom > 0 ? pageZoom : 1 // cmux-rbf (#cm-150)
+        let opticalScale = magnification.isFinite && magnification > 0 ? magnification : 1 // cmux-rbf (#cm-150)
+        let zoom = pageScale * opticalScale
         let topLeftY = isFlipped ? point.y : bounds.height - point.y
         return CGPoint(x: point.x / zoom, y: topLeftY / zoom)
     }

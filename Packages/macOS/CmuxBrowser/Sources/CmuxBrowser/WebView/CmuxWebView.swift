@@ -33,6 +33,8 @@ public final class CmuxWebView: CmuxUndoableWebView {
 
     public var browserViewportModel: BrowserViewportModel?
     public var onBrowserViewportHierarchyChanged: (() -> Void)?
+    /// cmux-rbf (#cm-150): called after AppKit magnification gestures reach this web view.
+    public var onMagnificationGesture: (() -> Void)?
 
     /// cmux-rbf #cm-73.40: the address this web view treats as cmux's Figma preview page, in place of
     /// `FigmaPaneURL.previewPageURL`. Nil in production, always; only tests set it. A test needs WebKit to ask a server
@@ -1083,6 +1085,16 @@ public final class CmuxWebView: CmuxUndoableWebView {
         // click earlier left a suppression pending (page prevented it).
         automationContextMenuSuppression.noteUserMouseDown(event)
         super.rightMouseDown(with: event)
+    }
+
+    public override func magnify(with event: NSEvent) { // cmux-rbf (#cm-150)
+        super.magnify(with: event)
+        onMagnificationGesture?()
+    }
+
+    public override func smartMagnify(with event: NSEvent) { // cmux-rbf (#cm-150)
+        super.smartMagnify(with: event)
+        onMagnificationGesture?()
     }
 
     private func performBrowserClickFocusHandoff(_ action: () -> Void) {

@@ -143,6 +143,122 @@ struct CanvasViewportZoomTests {
         #expect(abs(root.currentCenterInCanvas.y - centerBefore.y) < 0.5)
     }
 
+    // cmux-rbf (#cm-150): two-finger double-tap Smart Zoom stays on Canvas Layout
+    // instead of optically magnifying a hosted browser pane underneath.
+    @Test func smartMagnifyInsideCanvasForwardsToScrollViewAndConsumesEvent() async throws {
+        _ = NSApplication.shared
+        #expect(CanvasRootView.commandScrollMonitorEventMask.contains(.smartMagnify))
+        let root = makeRoot()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        root.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
+        window.contentView = root
+        window.layoutIfNeeded()
+
+        root.setViewport(center: CGPoint(x: 420, y: 180), magnification: 0.4, notifySettled: false)
+        root.layoutSubtreeIfNeeded()
+        let before = root.currentMagnification
+        #expect(abs(before - 0.4) < 0.01)
+
+        let insideEvent = try #require(
+            NSEvent.otherEvent(
+                with: .applicationDefined,
+                location: NSPoint(x: 400, y: 250),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                subtype: 0,
+                data1: 0,
+                data2: 0
+            )
+        )
+        let result = root.handleCommandScrollMonitorEvent(insideEvent, eventTypeOverride: .smartMagnify)
+        #expect(result == nil)
+
+        // NSScrollView.smartMagnify(with:) animates asynchronously on the main actor / run loop.
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(1)
+        while clock.now < deadline && root.currentMagnification <= before + 0.1 {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(root.currentMagnification > before + 0.1)
+
+        // Events outside the canvas bounds pass through untouched.
+        let outsideEvent = try #require(
+            NSEvent.otherEvent(
+                with: .applicationDefined,
+                location: NSPoint(x: 1200, y: 250),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                subtype: 0,
+                data1: 0,
+                data2: 0
+            )
+        )
+        #expect(root.handleCommandScrollMonitorEvent(outsideEvent, eventTypeOverride: .smartMagnify) === outsideEvent)
+    }
+
+    // cmux-rbf (#cm-150): hidden mounted Canvas workspaces in a window's ZStack
+    // must never intercept .magnify or .smartMagnify from active Split workspaces.
+    @Test func hiddenCanvasWorkspaceDoesNotInterceptMagnifyOrSmartMagnify() throws {
+        _ = NSApplication.shared
+        let panelId = UUID()
+        let root = makeRoot(panelFrames: [(panelId, CGRect(x: 0, y: 0, width: 640, height: 360))])
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        root.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
+        window.contentView = root
+        window.layoutIfNeeded()
+
+        root.setViewport(center: CGPoint(x: 420, y: 180), magnification: 0.4, notifySettled: false)
+        root.sync(
+            descriptors: [
+                CanvasPaneDescriptor(
+                    id: panelId,
+                    tab: CanvasTabChrome(id: panelId, title: "A", iconSystemName: nil),
+                    isFocused: true,
+                    closeActionLabel: "",
+                    makeMount: { _ in TestMount() }
+                ),
+            ],
+            focusedPanelId: panelId,
+            isWorkspaceVisible: false
+        )
+        root.layoutSubtreeIfNeeded()
+
+        let event = try #require(
+            NSEvent.otherEvent(
+                with: .applicationDefined,
+                location: NSPoint(x: 400, y: 250),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                subtype: 0,
+                data1: 0,
+                data2: 0
+            )
+        )
+        #expect(root.handleCommandScrollMonitorEvent(event, eventTypeOverride: .magnify) === event)
+        #expect(root.handleCommandScrollMonitorEvent(event, eventTypeOverride: .smartMagnify) === event)
+        #expect(abs(root.currentMagnification - 0.4) < 0.01)
+    }
+
     private func makeRoot(
         panelFrames: [(UUID, CGRect)] = [(UUID(), CGRect(x: 0, y: 0, width: 640, height: 360))],
         hostSize: CGSize = CGSize(width: 800, height: 500)
