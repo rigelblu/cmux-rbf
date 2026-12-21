@@ -6,6 +6,15 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.40.0 (2026-12-21) — #cm-150
+
+*Pinch to zoom in and out smoothly in browser panes, right-sidebar Dock tabs, Agent Panes, diff panes, and popups — while keeping cmux Figma panes and Canvas Layout on their own zoom.*
+
+The fork's version moves from v0.39.0 to v0.40.0.
+
+## 🟠⋯ Changed for End Users
+- 2026-12-21 - feat | zoom in and out in a browser pane with a trackpad pinch (#cm-150). Trackpad pinch-to-zoom and two-finger double-tap Smart Zoom now work in browser panes (regular tabs, right-sidebar Dock tabs, Agent Panes, diff viewer panes, and browser popups) without reflowing page layout, and right-click link menus stay accurate while magnified. `View → Actual Size` (`⌘0`) and `View → Everything: Actual Size` (`⇧⌘0`, now covering zoomed browsers, terminals, Markdown previews, and text previews in the visible per-window Dock too) stay accurate across gestures, Back, `⌘R` reload, stopped reloads, and restore, and return optical zoom to `1.0×`. cmux Figma panes and Canvas Layout keep their own canvas zoom behavior cleanly, and hidden Canvas workspaces no longer hijack pinch, Smart Zoom, `⌘`-scroll, or `⌥`-scroll from Split workspaces in the same window.
+
 # 🔵⋯ v0.39.0 (2026-12-21) — #cm-155
 
 *Double-clicking a word, triple-clicking a line or paragraph, or drag-selecting text in an Agent Pane copies it straight to your clipboard and shows "Copied to clipboard".*
