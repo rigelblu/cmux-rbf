@@ -16,6 +16,7 @@ extension BrowserPanel {
 
         clearBrowserFocusMode(reason: reason)
         invalidateSearchFocusRequests(reason: reason)
+        tearDownOpticalMagnificationTracking(isClosing: reason == "close") // cmux-rbf (#cm-150)
         detachWebViewObservers()
         tearDownReactGrabMessageHandler(for: oldWebView, reason: reason)
         tearDownMediaPlaybackMessageHandler(for: oldWebView)
@@ -48,6 +49,7 @@ extension BrowserPanel {
             oldCmuxWebView.onMouseBackButton = nil
             oldCmuxWebView.onMouseForwardButton = nil
             oldCmuxWebView.onPhysicalUserInteraction = nil
+            oldCmuxWebView.onMagnificationGesture = nil // cmux-rbf (#cm-150)
             oldCmuxWebView.onContextMenuDownloadStateChanged = nil
             oldCmuxWebView.onSessionDownloadEvent = nil
             oldCmuxWebView.onScreenshotCopied = nil

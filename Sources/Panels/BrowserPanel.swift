@@ -2183,6 +2183,7 @@ final class BrowserPanel: Panel, ObservableObject {
     var retainedFigmaPageAddress: URL? { retainedFigmaPage?.address ?? discardedFigmaPageAddress }
     /// cmux-rbf (#cm-73.3, #cm-142.1): whether `candidate` is the Figma page held behind the one on show, this pane's too.
     func holdsRetainedFigmaPage(_ candidate: WKWebView) -> Bool { retainedFigmaPage?.webView === candidate }
+    var retainedFigmaPageWebView: WKWebView? { retainedFigmaPage?.webView } // cmux-rbf (#cm-150)
     // cmux-rbf (#cm-73.32): Play state for this panel (reset to still on every exchange), and whether a goto --play is waiting for load. Reject a revert of this hunk on upstream sync.
     // cmux-rbf (#cm-73.37): the served page owns motion; native surfaces mirror its reports.
     var figmaMotionState: FigmaMotionState = .still
@@ -2361,6 +2362,7 @@ final class BrowserPanel: Panel, ObservableObject {
             }
             // Figma's editor moves its own address; the preview's moves only through the history's own steps.
             figmaHistoryFollowShowing()
+            applyOpticalMagnificationPolicy() // cmux-rbf (#cm-150)
             SurfaceCatalog.shared.cloudBrowserDocumentDidChange(self)
             applyConfiguredWebViewBackground()
             mobileBrowserStreamStateDidChange(markDirty: true)
@@ -2659,7 +2661,7 @@ final class BrowserPanel: Panel, ObservableObject {
     var downloadDelegate: BrowserDownloadDelegate?
     let webAuthnCoordinator = BrowserWebAuthnCoordinator()
     var webViewObservers: [NSKeyValueObservation] = []
-    private var webViewObservationGeneration: UInt64 = 0
+    private(set) var webViewObservationGeneration: UInt64 = 0 // cmux-rbf (#cm-150): read-only for visualViewport sync guard
     private var activeDownloadCount: Int = 0
     // Avoid flickering the loading indicator for very fast navigations.
     private let minLoadingIndicatorDuration: TimeInterval = 0.35
@@ -2686,6 +2688,15 @@ final class BrowserPanel: Panel, ObservableObject {
         didSet {
             guard basePageZoom != oldValue else { return }
             NotificationCenter.default.post(name: .paneZoomDidChange, object: self)
+        }
+    }
+    var lastReportedOpticalMagnificationAdjusted: Bool = false // cmux-rbf (#cm-150)
+    var opticalMagnificationSyncGeneration: UInt64 = 0 // cmux-rbf (#cm-150)
+    var opticalMagnificationEventRegistry: BrowserOpticalMagnificationEventRegistry = .shared { // cmux-rbf (#cm-150)
+        didSet {
+            guard oldValue !== opticalMagnificationEventRegistry else { return }
+            oldValue.unregister(panel: self)
+            opticalMagnificationEventRegistry.register(panel: self)
         }
     }
     private nonisolated(unsafe) var globalFontMagnificationObserver: GlobalFontMagnificationChangeObserver?
@@ -3510,6 +3521,12 @@ final class BrowserPanel: Panel, ObservableObject {
         webView.onPhysicalUserInteraction = { [weak self] in
             self?.takeBrowserDialogOwnership(.user)
         }
+        webView.onMagnificationGesture = { [weak self, weak webView] in // cmux-rbf (#cm-150)
+            guard let self, let webView, self.webView === webView else { return }
+            self.noteOpticalMagnificationGestureActivity(source: "webViewResponder")
+        }
+        opticalMagnificationEventRegistry.register(panel: self) // cmux-rbf (#cm-150)
+        applyOpticalMagnificationPolicy() // cmux-rbf (#cm-150)
         webView.onMouseBackButton = { [weak self] in
             guard let self else { return }
             self.goBack(dialogOwner: self.browserDialogOwner)
@@ -3898,6 +3915,7 @@ final class BrowserPanel: Panel, ObservableObject {
             self.refreshFigmaPlayState(run: run)
             self.applyMuteState(to: webView, reason: "navigationCommit")
             self.noteDocumentCommittedForPageRestoration(from: webView)
+            self.reconcileOpticalMagnificationAfterCommit(for: webView) // cmux-rbf (#cm-150)
         }
         navigationDelegate.didFinish = { [weak self] webView, navigation in
             guard let self else { return }
@@ -3942,6 +3960,7 @@ final class BrowserPanel: Panel, ObservableObject {
             self.refreshFigmaPlayState()
             self.figmaRefit.markPageFinished() // cmux-rbf (#cm-73.46, #cm-73.44): the Log in tell counts from here. Reject a revert of this hunk on upstream sync.
             self.figmaPreviewSizeMayHaveChanged(because: "finish", needsOnScreen: false) // cmux-rbf (#cm-73.46, #cm-73.44): a restore of a cached page finishes at a size its frame did not fit at. Reject a revert of this hunk on upstream sync.
+            self.reconcileOpticalMagnificationAfterNavigationEnd(for: webView, reason: "didFinish") // cmux-rbf (#cm-150)
         }
         navigationDelegate.didFailNavigation = { [weak self] failedWebView, failedURL, failureMessage, failedNavigation in
             guard let self, self.isCurrentWebView(failedWebView, instanceID: boundWebViewInstanceID) else { return }
@@ -3971,6 +3990,7 @@ final class BrowserPanel: Panel, ObservableObject {
             }
             // Keep find-in-page open and clear stale counters on failed loads.
             self.restoreFindStateAfterNavigation(replaySearch: false)
+            self.reconcileOpticalMagnificationAfterNavigationEnd(for: failedWebView, reason: "didFailNavigation") // cmux-rbf (#cm-150)
         }
         navigationDelegate.didCancelNavigationPolicy = { [weak self] webView, cancellationKind in
             guard let self, self.isCurrentWebView(webView, instanceID: boundWebViewInstanceID) else { return }
@@ -4023,6 +4043,7 @@ final class BrowserPanel: Panel, ObservableObject {
             if isRestoreBookkeepingNavigation {
                 self.noteDiscardedWebViewRestoreNavigationDidNotCommit(reason: "navigation_cancelled")
             }
+            self.reconcileOpticalMagnificationAfterNavigationEnd(for: webView, reason: "didCancelProvisionalNavigation") // cmux-rbf (#cm-150)
         }
         navigationDelegate.didChooseMainFrameDownloadPolicy = { [weak self] webView, navigation in
             guard let self, self.isCurrentWebView(webView, instanceID: boundWebViewInstanceID) else { return }
@@ -7543,8 +7564,10 @@ final class BrowserPanel: Panel, ObservableObject {
         webViewObservers.removeAll()
         webViewCancellables.removeAll()
         let webView = webView
+        let panelId = id
         Task { @MainActor in
             BrowserWindowPortalRegistry.detach(webView: webView)
+            BrowserOpticalMagnificationEventRegistry.shared.unregisterIfDeallocated(panelId: panelId) // cmux-rbf (#cm-150)
         }
     }
 }
@@ -8711,7 +8734,7 @@ extension BrowserPanel {
     }
 
     var isPageZoomAdjusted: Bool {
-        abs(basePageZoom - 1.0) > 0.0001
+        abs(basePageZoom - 1.0) > 0.0001 || isOpticalMagnificationAdjusted // cmux-rbf (#cm-150)
     }
 
     func zoomInResult() -> Result<Bool, BrowserAutomationViewportError> {
@@ -8737,8 +8760,16 @@ extension BrowserPanel {
     /// difference is real but cosmetic, and the verbs genuinely differ: "reset
     /// this pane's own zoom" is not "render at exactly this factor".
     func resetZoomResult() -> Result<Bool, BrowserAutomationViewportError> {
+        let opticalReset = resetOpticalMagnificationIfNeeded(reason: "resetZoom") // cmux-rbf (#cm-150)
+        let previousBasePageZoom = basePageZoom
         basePageZoom = 1.0
-        return applyPageZoom(effectivePageZoom)
+        switch applyPageZoom(effectivePageZoom) {
+        case .success(let pageZoomChanged):
+            return .success(pageZoomChanged || opticalReset)
+        case .failure(let error):
+            basePageZoom = previousBasePageZoom
+            return .failure(error)
+        }
     }
 
     /// Steps this pane's own zoom, leaving the app-wide scale untouched.
@@ -9450,6 +9481,7 @@ extension BrowserPanel {
             invalidateAddressBarPageFocusRestoreAttempts()
             NotificationCenter.default.post(name: .browserDidBlurAddressBar, object: id)
         }
+        applyOpticalMagnificationPolicy() // cmux-rbf (#cm-150)
         return true
     }
 

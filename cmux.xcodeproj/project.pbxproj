@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A2575FA94FDD806565A09AB3 /* BrowserOpticalMagnification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13AFBB6365195880EB85900A /* BrowserOpticalMagnification.swift */; };
 		A11CE0040000000000000001 /* AboutLicenseContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0030000000000000001 /* AboutLicenseContent.swift */; };
 		A11CE0010000000000000001 /* AboutLicensesResourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0020000000000000001 /* AboutLicensesResourceTests.swift */; };
 		D0B102030000000000000001 /* AboutPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0B103030000000000000001 /* AboutPanelView.swift */; };
@@ -5207,6 +5208,7 @@
 		883A9F35A7BBA865517AF495 /* DesignFocusOpenInBrowserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D984DEBBCF3CB07153383E /* DesignFocusOpenInBrowserTests.swift */; };
 		B9EF7FA12B4C7183CC63A708 /* AgentPaneHistoryCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CA525E61585A74C37DFCED1 /* AgentPaneHistoryCoreTests.swift */; };
 		E8BD12C8DFD63128FB004C7B /* AgentPaneCopyOnSelectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B108B2B1B6DC838EA899E15 /* AgentPaneCopyOnSelectTests.swift */; };
+		15C0758736376BF23CE65403 /* BrowserOpticalMagnificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA003762D50CFC8CFB8BD25 /* BrowserOpticalMagnificationTests.swift */; };
 
 
 
@@ -5322,6 +5324,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		13AFBB6365195880EB85900A /* BrowserOpticalMagnification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/BrowserOpticalMagnification.swift; sourceTree = "<group>"; };
 		A11CE0030000000000000001 /* AboutLicenseContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutLicenseContent.swift; sourceTree = "<group>"; };
 		A11CE0020000000000000001 /* AboutLicensesResourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutLicensesResourceTests.swift; sourceTree = "<group>"; };
 		D0B103030000000000000001 /* AboutPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/About/AboutPanelView.swift; sourceTree = "<group>"; };
@@ -10288,6 +10291,7 @@
 		35D984DEBBCF3CB07153383E /* DesignFocusOpenInBrowserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DesignFocusOpenInBrowserTests.swift"; sourceTree = "<group>"; };
 		6CA525E61585A74C37DFCED1 /* AgentPaneHistoryCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentPaneHistoryCoreTests.swift"; sourceTree = "<group>"; };
 		2B108B2B1B6DC838EA899E15 /* AgentPaneCopyOnSelectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentPaneCopyOnSelectTests.swift"; sourceTree = "<group>"; };
+		5EA003762D50CFC8CFB8BD25 /* BrowserOpticalMagnificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowserOpticalMagnificationTests.swift"; sourceTree = "<group>"; };
 
 
 
@@ -13694,6 +13698,7 @@
 				067ED4C318664E11B67921F3 /* AppDelegate+NotificationsPopoverDigits.swift */,
 				980508A060D910245E621979 /* UnreadMarkLaunchStamps.swift */,
 				BBB2D7B5095F40FA39BEA509 /* AgentPaneCopyOnSelect.swift */,
+				13AFBB6365195880EB85900A /* BrowserOpticalMagnification.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -15583,6 +15588,7 @@
 				35D984DEBBCF3CB07153383E /* DesignFocusOpenInBrowserTests.swift */,
 				6CA525E61585A74C37DFCED1 /* AgentPaneHistoryCoreTests.swift */,
 				2B108B2B1B6DC838EA899E15 /* AgentPaneCopyOnSelectTests.swift */,
+				5EA003762D50CFC8CFB8BD25 /* BrowserOpticalMagnificationTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -19388,6 +19394,7 @@
 				78F17D618B657B6CF929E327 /* WorkspaceTodoPanelView.swift in Sources */,
 				39EF42EF23A2F751429718CE /* WorkspaceTodoState.swift in Sources */,
 				8672E0088672E0088672E008 /* WorkstreamEvent+FeedIngress.swift in Sources */,
+				A2575FA94FDD806565A09AB3 /* BrowserOpticalMagnification.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -19972,6 +19979,7 @@
 				C2B6A97D1F2E4C71A8B9D001 /* BrowserOmnibarPerformanceSupportTests.swift in Sources */,
 				B7380002B7380002B7380002 /* BrowserOmnibarSuggestionClickRoutingTests.swift in Sources */,
 				9869000B0000000000000001 /* BrowserOpenTabSuggestionHostTests.swift in Sources */,
+				15C0758736376BF23CE65403 /* BrowserOpticalMagnificationTests.swift in Sources */,
 				D0B1000EA1B2C3D4E5F60001 /* BrowserPaneDropRoutingTests.swift in Sources */,
 				D7632003A1B2C3D4E5F60718 /* BrowserPaneFileDropUploadRegressionTests.swift in Sources */,
 				B65060010000000000000002 /* BrowserPanelSessionRestoreTests.swift in Sources */,

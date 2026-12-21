@@ -5,54 +5,73 @@ import CmuxCanvas
 /// Command+scroll canvas panning and the one-time discovery hint that teaches
 /// it. Split out of CanvasRootView to keep the core view file focused.
 extension CanvasRootView {
+    static let commandScrollMonitorEventMask: NSEvent.EventTypeMask = [.scrollWheel, .magnify, .smartMagnify] // cmux-rbf (#cm-150)
+
     func installCommandScrollMonitor() {
         guard commandScrollMonitor == nil else { return }
         commandScrollMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.scrollWheel, .magnify]
+            matching: Self.commandScrollMonitorEventMask
         ) { [weak self] event in
-            guard let self,
-                  let window = self.window,
-                  event.window === window else {
-                return event
-            }
-            let location = self.convert(event.locationInWindow, from: nil)
-            guard self.bounds.contains(location) else { return event }
+            guard let self else { return event }
+            return self.handleCommandScrollMonitorEvent(event)
+        }
+    }
 
-            // Trackpad pinch zooms the canvas no matter what the cursor is
-            // over. Without intercepting, a pane swallows the magnify gesture
-            // (e.g. Ghostty's own font zoom), so pinching on a terminal would
-            // never zoom the canvas. Forward to the scroll view's native
-            // magnifier: it anchors at the gesture point, respects the
-            // magnification range, and fires didEndLiveMagnify so portals
-            // settle through the normal path.
-            if event.type == .magnify {
-                self.scrollView.magnify(with: event)
-                self.updateMinimap(reveal: true)
-                return nil
-            }
-
-            if event.modifierFlags.contains(.command) {
-                self.scrollView.scrollWheel(with: event)
-                return nil
-            }
-
-            // Option+scroll is the mouse-wheel equivalent of pinch: a mouse
-            // has no magnify gesture, so this zooms toward the cursor. Cmd
-            // stays pan; plain scroll stays pane content.
-            if event.modifierFlags.contains(.option) {
-                self.zoomByScroll(event)
-                return nil
-            }
-
-            // A plain scroll that lands on a pane is consumed by the pane's
-            // content (the canvas doesn't pan), so this is the teachable
-            // moment for Command+scroll. Empty-canvas scrolls already pan and
-            // need no hint.
-            if self.paneView(at: location) != nil {
-                self.noteInPaneScrollForHint()
-            }
+    func handleCommandScrollMonitorEvent(
+        _ event: NSEvent,
+        eventTypeOverride: NSEvent.EventType? = nil
+    ) -> NSEvent? {
+        guard isWorkspaceVisible else { return event } // cmux-rbf (#cm-150)
+        guard let window = self.window,
+              event.window === window else {
             return event
         }
+        let location = self.convert(event.locationInWindow, from: nil)
+        guard self.bounds.contains(location) else { return event }
+        let eventType = eventTypeOverride ?? event.type
+
+        // Trackpad pinch zooms the canvas no matter what the cursor is
+        // over. Without intercepting, a pane swallows the magnify gesture
+        // (e.g. Ghostty's own font zoom), so pinching on a terminal would
+        // never zoom the canvas. Forward to the scroll view's native
+        // magnifier: it anchors at the gesture point, respects the
+        // magnification range, and fires didEndLiveMagnify so portals
+        // settle through the normal path.
+        if eventType == .magnify {
+            self.scrollView.magnify(with: event)
+            self.updateMinimap(reveal: true)
+            return nil
+        }
+
+        // cmux-rbf (#cm-150): keep two-finger double-tap Smart Zoom on the canvas
+        // instead of optically magnifying a hosted browser pane underneath.
+        if eventType == .smartMagnify {
+            self.scrollView.smartMagnify(with: event)
+            self.updateMinimap(reveal: true)
+            return nil
+        }
+
+        if event.modifierFlags.contains(.command) {
+            self.scrollView.scrollWheel(with: event)
+            return nil
+        }
+
+        // Option+scroll is the mouse-wheel equivalent of pinch: a mouse
+        // has no magnify gesture, so this zooms toward the cursor. Cmd
+        // stays pan; plain scroll stays pane content.
+        if event.modifierFlags.contains(.option) {
+            self.zoomByScroll(event)
+            return nil
+        }
+
+        // A plain scroll that lands on a pane is consumed by the pane's
+        // content (the canvas doesn't pan), so this is the teachable
+        // moment for Command+scroll. Empty-canvas scrolls already pan and
+        // need no hint.
+        if self.paneView(at: location) != nil {
+            self.noteInPaneScrollForHint()
+        }
+        return event
     }
 
     /// Zooms toward the scroll event's cursor location from an option+scroll.
