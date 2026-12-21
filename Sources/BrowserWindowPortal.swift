@@ -1319,6 +1319,7 @@ final class WindowBrowserSlotView: NSView {
         didSet {
             guard isHidden, !oldValue else { return }
             clearLinkHoverURLs()
+            MainActor.assumeIsolated { hideCopyConfirmation() } // cmux-rbf #cm-155
             guard let window else { return }
             yieldOwnedFirstResponderIfNeeded(in: window, reason: "slotHidden")
         }
@@ -1341,6 +1342,7 @@ final class WindowBrowserSlotView: NSView {
     /// Test seam: replaces the real "WebKit holds this slot's web view" check.
     var overlayHoldProbeForTesting: (() -> Bool)?
     private var linkHoverIndicatorView: LinkHoverIndicatorView?
+    private(set) var copyConfirmationView: TerminalCopyConfirmationView? // cmux-rbf #cm-155
     private var pointerLinkHoverURL: String?
     private var keyboardFocusedLinkURL: String?
     private var linkHoverSettingObserver: (any NSObjectProtocol)?
@@ -1393,6 +1395,7 @@ final class WindowBrowserSlotView: NSView {
         super.layout()
         paneDropTargetView.frame = bounds
         linkHoverIndicatorView?.frame = linkHoverIndicatorFrame()
+        MainActor.assumeIsolated { copyConfirmationView?.frame = linkHoverIndicatorFrame() } // cmux-rbf #cm-155
         applyResolvedDropZoneOverlay()
         if let hostedWebView,
            hostedWebView.cmuxBrowserViewportUsesHost,
@@ -1516,6 +1519,28 @@ final class WindowBrowserSlotView: NSView {
         pointerLinkHoverURL = nil
         keyboardFocusedLinkURL = nil
         updateLinkHoverIndicator()
+    }
+
+    // cmux-rbf #cm-155: persistent hidden capsule (never removed via bare removeFromSuperview; preserves #cm-143).
+    func showCopyConfirmation() {
+        let confirmation: TerminalCopyConfirmationView
+        if let copyConfirmationView {
+            confirmation = copyConfirmationView
+        } else {
+            confirmation = TerminalCopyConfirmationView(
+                frame: linkHoverIndicatorFrame(),
+                respectsReduceMotion: true
+            )
+            copyConfirmationView = confirmation
+            addSubview(confirmation)
+        }
+        confirmation.frame = linkHoverIndicatorFrame()
+        bringInteractionLayersToFrontIfNeeded()
+        confirmation.show()
+    }
+
+    func hideCopyConfirmation() {
+        copyConfirmationView?.hideImmediately()
     }
 
     private func updateLinkHoverIndicator() {
@@ -2002,6 +2027,7 @@ final class WindowBrowserSlotView: NSView {
         hostedWebViewConstraints = []
         if hostedWebView !== webView {
             clearLinkHoverURLs()
+            hideCopyConfirmation() // cmux-rbf #cm-155
         }
         hostedWebView = webView
         // Attached Web Inspector mutates the moved WKWebView's frame directly.
@@ -2063,6 +2089,7 @@ final class WindowBrowserSlotView: NSView {
         if view === designComposerHostingView { return 2 }
         // cmux-rbf (#cm-73.11): the loading line shares the design composer's rank: above the web view, below the search overlay. Reject a revert of this hunk on upstream sync.
         if view === figmaLoadBarHostingView { return 2 }
+        if view === copyConfirmationView { return 2 } // cmux-rbf #cm-155
         if view === linkHoverIndicatorView { return 1 }
         return 0
     }
