@@ -6,6 +6,15 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.39.0 (2026-12-21) — #cm-155
+
+*Double-clicking a word, triple-clicking a line or paragraph, or drag-selecting text in an Agent Pane copies it straight to your clipboard and shows "Copied to clipboard".*
+
+The fork's version moves from v0.38.0 to v0.39.0.
+
+## 🟠⋯ Changed for End Users
+- 2026-12-21 - feat (agent's pane outie) | copy selection on double and triple click (#cm-155). Double-clicking a word, triple-clicking a line or paragraph, or drag-selecting text in an Agent Pane (including `@pierre/diffs` Shadow DOM, `<pre>` blocks, subframes, and Design Focus) now copies plain text straight to your clipboard and briefly shows `"Copied to clipboard"` at the bottom center of the pane. Triple-click trims trailing line breaks so pasted commands do not auto-execute while preserving leading indentation; editable inputs, outie controls, whitespace-only selections, regular browser panes, and `⌘C` stay untouched.
+
 # 🔵⋯ v0.38.0 (2026-12-20) — #cm-153.1
 
 *Every post your outie shows is saved to your Google Drive each night. Click ↗ All posts in its list to find any of them again.*
