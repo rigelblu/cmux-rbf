@@ -68,13 +68,13 @@ extension AgentJournalLifecycleCenter {
             notificationDiagnostic(draft, reason: "route-unavailable")
             return nil
         }
-        let binding = DockSplitStore.liveStores.first { $0.containsPanel(panelID) }?
-            .surfaceResumeBindingsByPanelId[panelID]
-            ?? AppDelegate.shared?.workspaceContainingPanel(panelId: panelID,
-                preferredWorkspaceId: live.tabId)?.workspace.surfaceResumeBindingsByPanelId[panelID]
-        if let binding, binding.isAgentHookBinding {
-            guard binding.checkpointId == draft.sessionId,
-                  binding.kind == nil || binding.kind?.lowercased() == draft.source.lowercased() else {
+        // (cm-132) A request cmux is holding open notifies even when another agent owns the tab, or none does.
+        if let requestID = draft.attention?.notification?.correlationKey,
+           FeedCoordinator.shared.isAwaitingDecision(requestId: requestID) {
+            return (live.tabId, panelID)
+        }
+        if let binding = resumeBinding(panelID: panelID, tabID: live.tabId), binding.isAgentHookBinding {
+            guard isOwner(binding, source: draft.source, sessionID: draft.sessionId) else {
                 notificationDiagnostic(draft, reason: "session-superseded")
                 return nil
             }
@@ -88,6 +88,26 @@ extension AgentJournalLifecycleCenter {
             }
         }
         return (live.tabId, panelID)
+    }
+
+    @MainActor
+    private static func resumeBinding(panelID: UUID, tabID: UUID) -> SurfaceResumeBindingSnapshot? {
+        DockSplitStore.liveStores.first { $0.containsPanel(panelID) }?.surfaceResumeBindingsByPanelId[panelID]
+            ?? AppDelegate.shared?.workspaceContainingPanel(panelId: panelID,
+                preferredWorkspaceId: tabID)?.workspace.surfaceResumeBindingsByPanelId[panelID]
+    }
+
+    private static func isOwner(_ binding: SurfaceResumeBindingSnapshot, source: String, sessionID: String?) -> Bool {
+        binding.checkpointId == sessionID && (binding.kind == nil || binding.kind?.lowercased() == source.lowercased())
+    }
+
+    /// (cm-132) Whether a notification outlasts another agent's coming or going in its tab. Unlike `notificationTarget`,
+    /// a tab with no owner on record answers no, which leaves upstream's clear there as it was.
+    @MainActor
+    static func holdsTab(source: String, sessionID: String, correlationKey: String?, tabID: UUID, panelID: UUID) -> Bool {
+        if let correlationKey, FeedCoordinator.shared.isAwaitingDecision(requestId: correlationKey) { return true }
+        guard let binding = resumeBinding(panelID: panelID, tabID: tabID), binding.isAgentHookBinding else { return false }
+        return isOwner(binding, source: source, sessionID: sessionID)
     }
 
     /// cmux-rbf: a new type's one ping is spent only when its banner can show (#cm-124.5). In a muted workspace the
@@ -153,7 +173,12 @@ extension AgentJournalLifecycleCenter {
         guard let sessionID = request.agent?.sessionId, let surfaceID = request.surfaceId else { return true }
         return notificationTargetIsCurrent(AgentJournalEventDraft(kind: .stateChanged, occurredAtMs: 0,
             source: request.agent?.kind ?? "agent", agentKey: request.agent?.kind ?? "agent",
-            sessionId: sessionID, workspaceId: request.tabId.uuidString, surfaceId: surfaceID.uuidString))
+            sessionId: sessionID, workspaceId: request.tabId.uuidString, surfaceId: surfaceID.uuidString,
+            // (cm-132) `notificationTarget` uses the key to ask whether the request is still open.
+            attention: request.correlationKey.map { key in
+                AgentAttentionContext(notification: AgentJournalNotification(
+                    title: "", subtitle: "", body: "", category: "", correlationKey: key))
+            }))
     }
 
     static func notificationDiagnostic(_ draft: AgentJournalEventDraft, reason: String, identity: String? = nil) {

@@ -233,7 +233,10 @@ extension Workspace {
                            journal: AgentJournalLifecycleCenter = .shared, // cm-128.1: where a swept session's end is journaled
                            liveness: AgentSessionLivenessResolver = AgentSessionLivenessResolver()) -> Bool {
         var didChange = false
+        var ended: [(key: String, pid: pid_t, source: String, panelId: UUID?)] = []
         for (key, pid) in agentPIDs where !isRecordedAgentPIDLive(key: key, pid: pid) {
+            ended.append((key, pid, FeedCoordinator.source(forLifecycleStatusKey: agentStatusKey(forAgentPIDKey: key)),
+                          agentPIDPanelIdsByKey[key]))
             journalSessionEnd(forAgentPIDKey: key, pid: pid, panelId: agentPIDPanelIdsByKey[key],
                               journal: journal, liveness: liveness)
             if clearAgentPID(key: key, clearStatus: true, refreshPorts: false) {
@@ -242,7 +245,18 @@ extension Workspace {
         }
         if didChange {
             if refreshPorts { refreshTrackedAgentPorts() }
-            AppDelegate.shared?.notificationStore?.clearNotifications(forTabId: id)
+            // (cm-132) An inner agent may have replaced the owner's process key, so `ended` alone would miss the owner.
+            AppDelegate.shared?.notificationStore?.clearNotificationsAfterAgentLeft(forTabId: id) { source, sessionId, panelId in
+                switch liveness.liveness(source: source, sessionId: sessionId) {
+                case .alive: return false
+                case .dead: return true
+                case .unknown: return ended.contains {
+                        $0.source == source && ($0.panelId ?? panelId) == panelId
+                            && (liveness.sessionId(forPIDKey: $0.key, source: source, workspaceId: id, surfaceId: panelId,
+                                                   pid: Int($0.pid)) ?? sessionId) == sessionId
+                    }
+                }
+            }
         }
         if let store = AppDelegate.shared?.notificationStore {
             pruneOrphanedRestoredAgentNotifications(store: store)
@@ -330,7 +344,8 @@ extension Workspace {
         AgentPIDProcessIdentity(pid: pid)
     }
 
-    func suppressesRawTerminalNotification(panelId: UUID?) -> Bool {
+    func suppressesRawTerminalNotification(panelId: UUID?,
+                                           liveness: AgentSessionLivenessResolver = AgentSessionLivenessResolver()) -> Bool {
         guard let panelId else {
             return false
         }
@@ -341,7 +356,12 @@ extension Workspace {
         }
 
         let panelKeys = agentPIDKeysByPanelId[panelId] ?? []
-        return panelKeys.contains { isStructuredAgentHookPIDKey($0) }
+        if panelKeys.contains(where: { isStructuredAgentHookPIDKey($0) }) { return true }
+        // (cm-132) An inner agent replaces the owner's process key, and the key goes when it exits.
+        guard let binding = surfaceResumeBindingsByPanelId[panelId], binding.isAgentHookBinding,
+              let source = binding.kind, let sessionId = binding.checkpointId,
+              Self.structuredAgentHookStatusKeys.contains(FeedCoordinator.lifecycleStatusKey(forSource: source)) else { return false }
+        return liveness.liveness(source: source, sessionId: sessionId, onSurface: panelId) == .alive
     }
 
     private func terminalPanelHasManagedSubagentStartupEnvironment(panelId: UUID) -> Bool {

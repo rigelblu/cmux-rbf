@@ -41,6 +41,7 @@ extension CMUXCLI {
                     try admitAgentHookSpoolRecord(
                         record,
                         agentExited: spool.url == live.retiredLocation.url,
+                        agentIsNested: nil,
                         client: client,
                         socketPassword: socketPassword
                     )
@@ -79,6 +80,11 @@ extension CMUXCLI {
             spool.removeAll()
             return
         }
+        // (cm-132) Asked once, here: the last records are read after the agent exits, when its parents can't be read.
+        // Starts above `parentPID`, which may still be the wrapper's shell and not the agent.
+        let agentIsNested = processAncestryHoldsAgents(
+            atLeast: 1, from: Int(self.parentPID(of: parentPID)), env: environment
+        )
         guard let lifetimeLock = spool.lock(AgentHookSpoolDirectory.forwarderLockName, blocking: false) else {
             return
         }
@@ -98,7 +104,8 @@ extension CMUXCLI {
             // the retry delay while new hooks continue publishing records.
             guard clock.now >= retryAfter else { continue }
             let connected = forwardPublishedAgentHookRecords(
-                in: spool, agentExited: false, client: client, socketPassword: socketPassword
+                in: spool, agentExited: false, agentIsNested: agentIsNested,
+                client: client, socketPassword: socketPassword
             )
             if !connected {
                 // Unclaimed records can be retried safely. Close even a socket
@@ -117,7 +124,8 @@ extension CMUXCLI {
         // drain waits for this one on the retired spool's drain lock.
         let finalSpool = spool.retire() ?? spool
         if forwardPublishedAgentHookRecords(
-            in: finalSpool, agentExited: true, client: client, socketPassword: socketPassword
+            in: finalSpool, agentExited: true, agentIsNested: agentIsNested,
+            client: client, socketPassword: socketPassword
         ) {
             finalSpool.removeAll()
         }
@@ -144,6 +152,7 @@ extension CMUXCLI {
     private func forwardPublishedAgentHookRecords(
         in spool: AgentHookSpoolDirectory,
         agentExited: Bool,
+        agentIsNested: Bool,
         client: SocketClient,
         socketPassword: String?
     ) -> Bool {
@@ -159,7 +168,8 @@ extension CMUXCLI {
                 try connectAgentHookForwarder(client, socketPassword: socketPassword)
             }) { record in
                 try admitAgentHookSpoolRecord(
-                    record, agentExited: agentExited, client: client, socketPassword: socketPassword
+                    record, agentExited: agentExited, agentIsNested: agentIsNested,
+                    client: client, socketPassword: socketPassword
                 )
             }
         }
@@ -218,6 +228,7 @@ extension CMUXCLI {
     private func admitAgentHookSpoolRecord(
         _ record: AgentHookSpoolRecord,
         agentExited: Bool,
+        agentIsNested: Bool?,
         client: SocketClient,
         socketPassword: String?
     ) throws {
@@ -241,7 +252,8 @@ extension CMUXCLI {
             client: client,
             socketPassword: socketPassword,
             resolvesProcessRoute: !agentExited,
-            runsInHookProcess: false
+            runsInHookProcess: false,
+            agentIsNested: agentIsNested
         )
     }
 }

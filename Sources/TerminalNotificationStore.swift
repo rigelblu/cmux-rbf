@@ -2951,6 +2951,37 @@ final class TerminalNotificationStore: ObservableObject {
         }
     }
 
+    /// (cm-132) An agent inside another reports its process and exits every turn,
+    /// so what the tab's owner posted stays. While any stays, the unread marks do too: they can't be told apart by agent.
+    /// Queued notifications aren't dropped, since the owner's can be among them.
+    func clearNotificationsAfterAgentLeft(forTabId tabId: UUID, surfaceId: UUID? = nil,
+                                          hasEnded: (_ source: String, _ sessionId: String, _ panelId: UUID) -> Bool = { _, _, _ in false }) {
+        func isKept(source: String?, sessionId: String?, correlationKey: String?, tabId: UUID, panelId: UUID?) -> Bool {
+            guard let source, let sessionId, let panelId else { return false }
+            return AgentJournalLifecycleCenter.holdsTab(source: source, sessionID: sessionId,
+                correlationKey: correlationKey, tabID: tabId, panelID: panelId) && !hasEnded(source, sessionId, panelId)
+        }
+        inFlightPolicyRequests.discard(forTabId: tabId, surfaceId: surfaceId, keeping: {
+            isKept(source: $0.agent?.kind, sessionId: $0.agent?.sessionId, correlationKey: $0.correlationKey,
+                   tabId: $0.tabId, panelId: $0.surfaceId)
+        })
+        let inScope = notifications.filter { notification in
+            guard let surfaceId else { return notification.tabId == tabId }
+            return notification.matchesClear(tabId: tabId, liveTabId: tabId, surfaceId: surfaceId)
+        }
+        let left = inScope.filter {
+            !isKept(source: $0.agentKind, sessionId: $0.agentSessionId, correlationKey: $0.correlationKey,
+                    tabId: $0.tabId, panelId: $0.surfaceId)
+        }
+        if left.count < inScope.count || hasPendingNotification(forTabId: tabId, surfaceId: surfaceId) {
+            left.forEach { remove(id: $0.id) }
+        } else if let surfaceId {
+            clearNotifications(forTabId: tabId, surfaceId: surfaceId, discardQueuedNotifications: false)
+        } else {
+            clearNotifications(forTabId: tabId, discardQueuedNotifications: false)
+        }
+    }
+
     private func resolvedNotificationTitle(for notification: TerminalNotification) -> String {
         let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String

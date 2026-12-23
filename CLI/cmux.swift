@@ -31967,7 +31967,9 @@ struct CMUXCLI {
                 // pane's previous hook notification and status before the
                 // next turn so a StopFailure cannot remain visible while the
                 // recovered process is idle.
-                _ = try? sendV1Command("clear_notifications --tab=\(workspaceId)\(socketPanelOption(surfaceId))", client: client)
+                if !replaysNestedAgentHook { // (cm-132)
+                    _ = try? sendV1Command("clear_notifications --tab=\(workspaceId)\(socketPanelOption(surfaceId))", client: client)
+                }
                 try setClaudeStatus(
                     client: client,
                     workspaceId: workspaceId,
@@ -32991,10 +32993,12 @@ struct CMUXCLI {
                     )
                     // Lifecycle cleanup is always pane-scoped: a workspace can
                     // host multiple agents whose notifications are independent.
-                    _ = try? sendV1Command(
-                        "clear_notifications --tab=\(workspaceId)\(socketPanelOption(cleanupSurfaceId))",
-                        client: client
-                    )
+                    if !replaysNestedAgentHook { // (cm-132)
+                        _ = try? sendV1Command(
+                            "clear_notifications --tab=\(workspaceId)\(socketPanelOption(cleanupSurfaceId))",
+                            client: client
+                        )
+                    }
                     // The shell re-reports only a directory it has not sent,
                     // so hand the pane back to where Claude was launched.
                     // `/clear` ends a session but Claude keeps running, and
@@ -35803,23 +35807,27 @@ struct CMUXCLI {
             return true
         }
 
-        // Relay delivery preserves explicit remote subagent signals above, but
+        return processAncestryHoldsAgents(atLeast: 2, from: currentAgentPID, env: env)
+    }
+
+    /// Whether `startPID` and its parents include at least `required` known agents. (cm-132)
+    func processAncestryHoldsAgents(atLeast required: Int, from startPID: Int?, env: [String: String]) -> Bool {
+        // Relay delivery preserves explicit remote subagent signals, but
         // a remote pid must never be walked through the Mac's local process tree.
         guard env[agentHookRelayOriginEnvironmentKey] != "1" else {
             return false
         }
 
-        guard let currentAgentPID, currentAgentPID > 1 else {
+        guard let startPID, startPID > 1, var candidate = pid_t(exactly: startPID) else {
             return false
         }
 
-        var candidate = pid_t(currentAgentPID)
         var agentProcessCount = 0
         var remainingAncestors = 32
         while candidate > 1, remainingAncestors > 0 {
             if nativeProcessDescribesKnownAgent(for: candidate) {
                 agentProcessCount += 1
-                if agentProcessCount >= 2 {
+                if agentProcessCount >= required {
                     return true
                 }
             }
@@ -35831,6 +35839,11 @@ struct CMUXCLI {
             remainingAncestors -= 1
         }
         return false
+    }
+
+    /// Whether this hook replays one that was queued from inside another agent. (cm-132)
+    private var replaysNestedAgentHook: Bool {
+        ProcessInfo.processInfo.environment[AgentHookDeliveryPolicy.nestedEnvironmentKey] == "1"
     }
 
     private func managedSubagentVisibleMutationSuppressionRequested(env: [String: String]) -> Bool {
@@ -35876,8 +35889,9 @@ struct CMUXCLI {
     }
 
     private func nativeProcessDescribesKnownAgent(for pid: pid_t) -> Bool {
+        // (cm-132) The kernel's name first: a queued hook has a short budget, and `processName` starts `/bin/ps`.
         AgentLaunchCaptureTrust.nativeProcessDescribesKnownAgent(
-            processName: processName(for: pid),
+            processName: libprocProcessName(for: pid).flatMap { $0.isEmpty ? nil : $0 } ?? processName(for: pid),
             arguments: processArguments(for: pid) ?? []
         )
     }
@@ -36337,6 +36351,8 @@ struct CMUXCLI {
         deadline: Date? = nil,
         telemetry: CLISocketSentryTelemetry? = nil
     ) -> Bool {
+        // (cm-132) Keep this first: the branches below also clear the tab's owner.
+        guard !replaysNestedAgentHook else { return false }
         guard ProcessInfo.processInfo.environment[agentHookRelayOriginEnvironmentKey] != "1" else {
             return false
         }

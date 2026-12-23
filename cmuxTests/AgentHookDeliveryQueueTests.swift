@@ -999,6 +999,23 @@ struct AgentHookDeliveryQueueTests {
         #expect(directEnvironment["CMUX_STABLE_SURFACE_ID"] == "stable-surface-a")
     }
 
+    /// (cm-132) The app refuses a whole hook for one unknown key, so the nested marker has to be allowed.
+    @Test func nestedMarkerReachesTheReplay() throws {
+        let event = try #require(AgentHookDeliveryEvent(params: [
+            "agent": "antigravity",
+            "subcommand": "session-start",
+            "payload": "{}",
+            "socket_path": "/tmp/cmux-test.sock",
+            "environment": ["CMUX_SURFACE_ID": "surface-a", AgentHookDeliveryPolicy.nestedEnvironmentKey: "1"],
+        ]))
+        let process = AgentHookDeliveryProcess(executableURLProvider: { nil })
+        let environment = process.deliveryEnvironment(
+            event: event,
+            executableURL: URL(fileURLWithPath: "/bin/true")
+        )
+        #expect(environment[AgentHookDeliveryPolicy.nestedEnvironmentKey] == "1")
+    }
+
     @Test("Mirrored cmux-tui session hooks replay relay-backed to the local pane")
     func mirroredAgentHookEvent() throws {
         let workspaceID = UUID()

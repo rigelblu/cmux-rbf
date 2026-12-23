@@ -774,6 +774,7 @@
 		C128020150000000000000001 /* ClearAgentStateEntranceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C128020150000000000000002 /* ClearAgentStateEntranceTests.swift */; };
 		A0DD6EEA0656443ED94D975D /* CLIAgentHibernationTargetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B6FD335AD1A538E8DBB23D /* CLIAgentHibernationTargetTests.swift */; };
 		CEF7E11D65E68B00B648617F /* CLIAgentMessageCommandTests+Kiro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C4EC34292AE45663229DB16 /* CLIAgentMessageCommandTests+Kiro.swift */; };
+		C3132100000000000000A002 /* CLINestedAgentQueuedHookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3132100000000000000A001 /* CLINestedAgentQueuedHookTests.swift */; };
 		5CED58FADE0B275AB70BC5EE /* CLIAgentMessageCommandTests+Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8C7B6139C7D6DE08675A3A /* CLIAgentMessageCommandTests+Support.swift */; };
 		AE55A6E50000000000000005 /* CLIAgentMessageCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE55A6E50000000000000006 /* CLIAgentMessageCommandTests.swift */; };
 		9758A0000000000000000004 /* CLIAmpLifecycleIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9758A0000000000000000003 /* CLIAmpLifecycleIntegrationTests.swift */; };
@@ -6070,6 +6071,7 @@
 		C128020150000000000000002 /* ClearAgentStateEntranceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClearAgentStateEntranceTests.swift"; sourceTree = "<group>"; };
 		A2B6FD335AD1A538E8DBB23D /* CLIAgentHibernationTargetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CLIAgentHibernationTargetTests.swift"; sourceTree = "<group>"; };
 		8C4EC34292AE45663229DB16 /* CLIAgentMessageCommandTests+Kiro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CLIAgentMessageCommandTests+Kiro.swift"; sourceTree = "<group>"; };
+		C3132100000000000000A001 /* CLINestedAgentQueuedHookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLINestedAgentQueuedHookTests.swift; sourceTree = "<group>"; };
 		5B8C7B6139C7D6DE08675A3A /* CLIAgentMessageCommandTests+Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CLIAgentMessageCommandTests+Support.swift"; sourceTree = "<group>"; };
 		AE55A6E50000000000000006 /* CLIAgentMessageCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIAgentMessageCommandTests.swift; sourceTree = "<group>"; };
 		9758A0000000000000000003 /* CLIAmpLifecycleIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIAmpLifecycleIntegrationTests.swift; sourceTree = "<group>"; };
@@ -10565,6 +10567,7 @@
 				3E18C2CC11FD283EAA50B7D6 /* CLIJumpToLastPromptTests.swift */,
 				8C4EC34292AE45663229DB16 /* CLIAgentMessageCommandTests+Kiro.swift */,
 				5B8C7B6139C7D6DE08675A3A /* CLIAgentMessageCommandTests+Support.swift */,
+				C3132100000000000000A001 /* CLINestedAgentQueuedHookTests.swift */,
 			);
 			path = cmuxCLITests;
 			sourceTree = "<group>";
@@ -16382,6 +16385,7 @@
 				C1175700000000000000003A /* ClaudeWrapperResumeEnvironmentTests.swift in Sources */,
 				CEF7E11D65E68B00B648617F /* CLIAgentMessageCommandTests+Kiro.swift in Sources */,
 				5CED58FADE0B275AB70BC5EE /* CLIAgentMessageCommandTests+Support.swift in Sources */,
+				C3132100000000000000A002 /* CLINestedAgentQueuedHookTests.swift in Sources */,
 				AE55A6E50000000000000005 /* CLIAgentMessageCommandTests.swift in Sources */,
 				5B641D64C1DF4FFEB240B5A1 /* CLIChiefDispatchPlanTests.swift in Sources */,
 				C11757000000000000000042 /* CLIChildEnvironment.swift in Sources */,

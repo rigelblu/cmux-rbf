@@ -10,6 +10,9 @@ public struct AgentHookDeliveryPolicy: Sendable {
     public static let routeSnapshotEnvironmentKey =
         "CMUX_AGENT_HOOK_ROUTE_SNAPSHOT"
 
+    /// Marks a queued hook whose agent was running inside another agent when the hook was queued. (cm-132)
+    public static let nestedEnvironmentKey = "CMUX_AGENT_HOOK_NESTED"
+
     /// The PID of the process that ran a spooled hook, recorded by the spool
     /// producer so a later forwarder can apply ``hookAgentPID(environmentPID:invocationAgentPID:controllingTerminal:)``.
     public static let invokerPIDEnvironmentKey = "CMUX_AGENT_HOOK_INVOKER_PID"
