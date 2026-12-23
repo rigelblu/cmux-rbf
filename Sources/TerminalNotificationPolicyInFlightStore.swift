@@ -120,12 +120,13 @@ final class TerminalNotificationPolicyInFlightStore {
 
     /// Discards requests by their current indexed owner and either canonical
     /// surface identifier, including panel/runtime-surface aliases.
-    func discard(forTabId tabId: UUID, surfaceId: UUID?, through generation: UInt64? = nil) {
+    func discard(forTabId tabId: UUID, surfaceId: UUID?, through generation: UInt64? = nil,
+                 keeping isKept: (TerminalNotificationPolicyRequest) -> Bool = { _ in false }) { // (cm-132)
         let idsToDiscard: [UUID] = requests.compactMap { id, entry in
             if let generation, entry.generation > generation { return nil }
             guard entry.indexedTabId == tabId else { return nil }
-            guard let surfaceId else { return id }
-            return Self.matchesSurfaceAlias(entry.request, surfaceId: surfaceId) ? id : nil
+            if let surfaceId, !Self.matchesSurfaceAlias(entry.request, surfaceId: surfaceId) { return nil }
+            return isKept(entry.request) ? nil : id
         }
         let identities = Set(idsToDiscard.compactMap(discardRequest))
         identities.forEach(drainCompletedRequests)

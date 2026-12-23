@@ -90,11 +90,7 @@ extension TerminalController: ControlSidebarContext {
                 panelId: panelID
             )
             if didReplaceAgentRuntime, let panelID {
-                TerminalNotificationStore.shared.clearNotifications(
-                    forTabId: owner.id,
-                    surfaceId: panelID,
-                    discardQueuedNotifications: false
-                )
+                TerminalNotificationStore.shared.clearNotificationsAfterAgentLeft(forTabId: owner.id, surfaceId: panelID) // (cm-132)
             }
         }
     }

@@ -10,9 +10,9 @@ private func isValidPID(_ pid: Int) -> Bool { pid > 0 && pid <= Int(Int32.max) }
 ///
 /// `.dead` needs proof: the recorded PID is absent, or the process now holding
 /// it is a different generation. Anything else that is not a live match is
-/// `.unknown`, and an `.unknown` session keeps its wait or error. The pane the
-/// session was recorded on is never part of the answer: an agent running in a
-/// herdr terminal is alive from here too.
+/// `.unknown`, and an `.unknown` session keeps its wait or error. An agent
+/// running in a herdr terminal is alive from here too, so the pane a session
+/// was recorded on counts only when a caller asks. (cm-132)
 struct AgentSessionLivenessResolver: Sendable {
     enum Liveness: Sendable { case alive, dead, unknown }
     let homeDirectory: URL
@@ -33,10 +33,12 @@ struct AgentSessionLivenessResolver: Sendable {
     }
 
     /// Liveness of the session's hook record: the PID and generation it recorded.
-    /// A missing, corrupt, unreadable or PID-less record is `.unknown`.
-    func liveness(source: String, sessionId: String) -> Liveness {
+    /// A missing, corrupt, unreadable or PID-less record is `.unknown`, and so is
+    /// one not recorded on `surfaceId`.
+    func liveness(source: String, sessionId: String, onSurface surfaceId: UUID? = nil) -> Liveness {
         guard let entry = AgentChatHookSessionStore(homeDirectory: homeDirectory)
             .entry(agentSource: source, sessionID: sessionId), let pid = entry.pid else { return .unknown }
+        if let surfaceId, entry.surfaceID.flatMap(UUID.init(uuidString:)) != surfaceId { return .unknown }
         return processLiveness(pid: pid, recorded: recordedIdentity(of: entry, pid: pid))
     }
 

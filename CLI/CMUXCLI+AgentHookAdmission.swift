@@ -385,7 +385,8 @@ extension CMUXCLI {
     /// `resolvesProcessRoute: false` once the agent has exited, so its PID is
     /// not resolved to whatever process now holds it. Pass
     /// `runsInHookProcess: false` when this process is not the hook's child,
-    /// so its own ancestry is not taken as the hook's agent.
+    /// so its own ancestry is not taken as the hook's agent. Pass
+    /// `agentIsNested` when the caller already knows the answer. (cm-132)
     func admitQueuedAgentHook(
         agent: String,
         subcommand: String,
@@ -394,9 +395,10 @@ extension CMUXCLI {
         client: SocketClient,
         socketPassword: String? = nil,
         resolvesProcessRoute: Bool = true,
-        runsInHookProcess: Bool = true
+        runsInHookProcess: Bool = true,
+        agentIsNested: Bool? = nil
     ) throws {
-        let environment = agentHookOrderingEnvironment(
+        var environment = agentHookOrderingEnvironment(
             agent: agent,
             client: client,
             socketPassword: socketPassword,
@@ -404,6 +406,13 @@ extension CMUXCLI {
             resolvesProcessRoute: resolvesProcessRoute,
             runsInHookProcess: runsInHookProcess
         )
+        // (cm-132) Asked now, while the agents are alive: the queued hook is replayed with no live process to walk.
+        let pidKey = Self.agentHookPIDEnvironmentVariable(agentName: agent)
+        if agentIsNested ?? (!client.isRelayBacked && resolvesProcessRoute && processAncestryHoldsAgents(
+            atLeast: 2, from: environment[pidKey].flatMap(Int.init), env: processEnvironment
+        )) {
+            environment[AgentHookDeliveryPolicy.nestedEnvironmentKey] = "1"
+        }
         // cm-128.1: take the Claude editor mode and the tool-input fingerprint where the hook runs, before compaction and relay.
         let editorModePayload = captureClaudeEditorMode(rawPayload, agent: agent, subcommand: subcommand,
             environment: processEnvironment)

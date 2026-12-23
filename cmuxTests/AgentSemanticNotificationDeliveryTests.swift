@@ -543,4 +543,359 @@ extension AgentNotificationRegressionTests {
         #expect(fixture.store.notifications.isEmpty, "the prompt must remove the error notification: \(fixture.store.notifications.map(\.title))")
     }
 
+    // MARK: - An agent inside the tab's owner (cm-132)
+
+    /// Claude holding a request open in this tab, whoever owns it.
+    private func expectHeldOpenRequestNotifies(tabOwner: String?) async throws {
+        let feed = try installFeed()
+        defer { feed.restore() }
+        let fixture = feed.fixture
+        if let tabOwner { bindAgentSession(fixture, source: tabOwner, session: "owner-session") }
+        let recorder = FeedEffectRecorder()
+        let banner = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        defer { banner.continuation.finish() }
+        let requestID = UUID().uuidString
+        let workspaceID = fixture.source.id
+        let surfaceID = fixture.panelId
+        FeedCoordinatorTestHooks.notificationPostObserver = { _, request in
+            MainActor.assumeIsolated {
+                guard request == requestID else { return }
+                recorder.banners += 1
+                recorder.unreadWhenBannerPosted = TerminalNotificationStore.shared
+                    .hasUnreadNotification(forTabId: workspaceID, surfaceId: surfaceID)
+                banner.continuation.yield(())
+            }
+        }
+        let event = try claudePermissionRequest(fixture, requestID: requestID)
+        let wait = Task.detached {
+            let result = FeedCoordinator.shared.ingestBlocking(event: event, waitTimeout: 10)
+            banner.continuation.finish()
+            return result
+        }
+        var iterator = banner.stream.makeAsyncIterator()
+        let posted = await iterator.next()
+        #expect(posted != nil, "the request Claude is waiting on was never notified")
+        FeedCoordinator.shared.deliverReply(requestId: requestID, decision: .permission(.once))
+        _ = await wait.value
+        #expect(recorder.banners == 1)
+        #expect(recorder.unreadWhenBannerPosted)
+    }
+
+    @Test func heldOpenRequestNotifiesFromAnInnerAgent() async throws {
+        try await expectHeldOpenRequestNotifies(tabOwner: "pi")
+    }
+
+    @Test func heldOpenRequestNotifiesInATabNobodyOwns() async throws {
+        try await expectHeldOpenRequestNotifies(tabOwner: nil)
+    }
+
+    @Test func innerAgentFinishStaysQuiet() async throws {
+        let feed = try installFeed()
+        defer { feed.restore() }
+        let fixture = feed.fixture
+        bindAgentSession(fixture, source: "pi", session: "owner-session")
+        // A key no request is waiting under: carrying one must not be enough to get through.
+        feed.journal.observe(innerAgentDraft(fixture, source: "claude", session: "feed-session",
+            kind: .turnCompleted, category: "turn-complete", key: UUID().uuidString))
+        // The journal handles drafts in order, so the owner's answer also means Claude's was handled.
+        let ownerAdmitted = await feed.journal.admitNotification(innerAgentDraft(fixture, source: "pi",
+            session: "owner-session", kind: .turnCompleted, category: "turn-complete", key: UUID().uuidString))
+        TerminalMutationBus.shared.drainForTesting()
+        #expect(ownerAdmitted, "the tab owner's own finish must still be admitted")
+        #expect(fixture.store.notifications.isEmpty, "\(fixture.store.notifications.map(\.title))")
+    }
+
+    @Test func closedRequestFromAnInnerAgentStaysQuiet() async throws {
+        let feed = try installFeed()
+        defer { feed.restore() }
+        let fixture = feed.fixture
+        bindAgentSession(fixture, source: "pi", session: "owner-session")
+        let requestID = UUID().uuidString
+        // Off while the request is open, so nothing is claimed for it before it closes.
+        let permissionPrompt = NotificationsCatalogSection().agentPermissionPrompt
+        permissionPrompt.set(false, in: .standard)
+        let event = try claudePermissionRequest(fixture, requestID: requestID)
+        let wait = Task.detached { FeedCoordinator.shared.ingestBlocking(event: event, waitTimeout: 10) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FeedCoordinator.shared.isAwaitingDecision(requestId: requestID), ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(FeedCoordinator.shared.isAwaitingDecision(requestId: requestID))
+        FeedCoordinator.shared.deliverReply(requestId: requestID, decision: .permission(.once))
+        _ = await wait.value
+        #expect(!FeedCoordinator.shared.isAwaitingDecision(requestId: requestID))
+        permissionPrompt.set(true, in: .standard)
+
+        // A journal with no history of the request, so only the tab's owner check can refuse it.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = AgentJournalLifecycleCenter(databaseURL: root.appendingPathComponent("journal.sqlite"))
+        let lateAdmitted = await journal.admitNotification(innerAgentDraft(fixture, source: "claude",
+            session: "feed-session", kind: .approvalRequested, category: "needs-permission", key: requestID))
+        let ownerAdmitted = await journal.admitNotification(innerAgentDraft(fixture, source: "pi",
+            session: "owner-session", kind: .approvalRequested, category: "needs-permission", key: UUID().uuidString))
+        TerminalMutationBus.shared.drainForTesting()
+        #expect(!lateAdmitted, "a request nobody is waiting on must not notify from an inner agent")
+        #expect(ownerAdmitted, "the tab owner's own request must still be admitted")
+        #expect(fixture.store.notifications.isEmpty, "\(fixture.store.notifications.map(\.title))")
+    }
+
+    // MARK: - An inner agent coming or going leaves the owner's notification in place (cm-132)
+
+    private func postFinish(_ fixture: Fixture, source: String, session: String) {
+        #expect(AgentNotificationDelivery().enqueue(workspaceID: fixture.source.id, surfaceID: fixture.panelId,
+            title: source, subtitle: "", body: "Finished", category: .turnComplete, pending: false,
+            agentKind: source, correlationKey: "finish-\(session)", sessionId: session))
+        TerminalMutationBus.shared.drainForTesting()
+    }
+
+    private func reportProcess(_ fixture: Fixture, key: String) {
+        TerminalController.shared.controlSidebarScheduleAgentPIDRecord(target: .workspace(fixture.source.id),
+            key: key, pid: getpid(), panelID: fixture.panelId)
+        TerminalMutationBus.shared.drainForTesting()
+    }
+
+    @Test func ownerFinishSurvivesItsOwnAndTheInnerAgentsReports() throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        bindAgentSession(fixture, source: "pi", session: "owner")
+        reportProcess(fixture, key: "antigravity.inner")
+        postFinish(fixture, source: "pi", session: "owner")
+        #expect(fixture.store.notifications.map(\.title) == ["pi"])
+        reportProcess(fixture, key: "pi.owner")
+        #expect(fixture.store.notifications.map(\.title) == ["pi"], "Pi's own Stop hook cleared Pi's finish")
+        reportProcess(fixture, key: "antigravity.inner")
+        #expect(fixture.store.notifications.map(\.title) == ["pi"], "a late agy hook cleared Pi's finish")
+        #expect(fixture.store.hasUnreadNotification(forTabId: fixture.source.id, surfaceId: fixture.panelId))
+    }
+
+    @Test func ownerFinishSurvivesInADock() throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let dock = try #require(fixture.appDelegate.windowDock(for: fixture.manager))
+        let transfer = try #require(fixture.source.detachSurface(panelId: fixture.panelId))
+        let pane = try #require(dock.bonsplitController.allPaneIds.first)
+        #expect(dock.attachDetachedSurface(transfer, inPane: pane, focus: false) == fixture.panelId)
+        dock.surfaceResumeBindingsByPanelId[fixture.panelId] = SurfaceResumeBindingSnapshot(
+            name: "pi", kind: "pi", command: "agent resume", checkpointId: "owner", source: "agent-hook", updatedAt: 1)
+        reportProcess(fixture, key: "antigravity.inner")
+        #expect(dock.agentRuntimeByPanelId[fixture.panelId]?.agentPIDs.keys.contains("antigravity.inner") == true)
+        postFinish(fixture, source: "pi", session: "owner")
+        #expect(fixture.store.notifications.map(\.title) == ["pi"])
+        reportProcess(fixture, key: "pi.owner")
+        #expect(fixture.store.notifications.map(\.title) == ["pi"])
+    }
+
+    @Test func ownerFinishSurvivesWhileItsHookRuns() throws {
+        let fixture = try makeFixture(policyHookCommand: "cat")
+        defer { fixture.restore() }
+        bindAgentSession(fixture, source: "pi", session: "owner")
+        reportProcess(fixture, key: "antigravity.inner")
+        postFinish(fixture, source: "pi", session: "owner")
+        #expect(fixture.store.notifications.isEmpty)
+        #expect(fixture.store.hasPendingNotification(forTabId: fixture.source.id, surfaceId: fixture.panelId))
+        reportProcess(fixture, key: "pi.owner")
+        #expect(fixture.store.hasPendingNotification(forTabId: fixture.source.id, surfaceId: fixture.panelId))
+        fixture.store.clearNotifications(forTabId: fixture.source.id, surfaceId: fixture.panelId)
+    }
+
+    @Test(arguments: [true, false])
+    func ownerFinishSurvivesTheInnerAgentsEnd(sameTab: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let workspace = fixture.source
+        let live = try AgentJournalLivenessTestFixture(source: "antigravity", workspace: workspace.id, surface: fixture.panelId)
+        bindAgentSession(fixture, source: "claude", session: "owner")
+        postFinish(fixture, source: "claude", session: "owner")
+        let innerPanel = sameTab ? fixture.panelId
+            : try #require(workspace.newTerminalSplit(from: fixture.panelId, orientation: .horizontal)).id
+        workspace.recordAgentPID(key: "antigravity.inner", pid: 999_999, panelId: innerPanel, refreshPorts: false)
+        #expect(workspace.clearStaleAgentPIDs(refreshPorts: false,
+            journal: AgentJournalLifecycleCenter(databaseURL: live.databaseURL), liveness: live.resolver))
+        #expect(fixture.store.notifications.map(\.title) == ["claude"])
+        #expect(fixture.store.hasUnreadNotification(forTabId: workspace.id, surfaceId: fixture.panelId))
+    }
+
+    @Test(arguments: [true, false])
+    func endedClaudeClearsOnlyItsOwnFinish(ownerEnded: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let workspace = fixture.source
+        let live = try AgentJournalLivenessTestFixture(source: "claude", workspace: workspace.id, surface: fixture.panelId)
+        try live.record(pid: 999_999, workspace: workspace.id, surface: fixture.panelId)
+        let owner = ownerEnded ? live.session : "owner"
+        bindAgentSession(fixture, source: "claude", session: owner)
+        postFinish(fixture, source: "claude", session: owner)
+        workspace.recordAgentPID(key: "claude_code", pid: 999_999, panelId: fixture.panelId, refreshPorts: false)
+        #expect(workspace.clearStaleAgentPIDs(refreshPorts: false,
+            journal: AgentJournalLifecycleCenter(databaseURL: live.databaseURL), liveness: live.resolver))
+        #expect(fixture.store.notifications.map(\.title) == (ownerEnded ? [] : ["claude"]))
+    }
+
+    @Test func endedOwnersFinishIsStillCleared() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let live = try AgentJournalLivenessTestFixture(source: "pi", workspace: fixture.source.id, surface: fixture.panelId)
+        bindAgentSession(fixture, source: "pi", session: "owner")
+        postFinish(fixture, source: "pi", session: "owner")
+        fixture.source.recordAgentPID(key: "pi.owner", pid: 999_999, panelId: fixture.panelId, refreshPorts: false)
+        #expect(fixture.source.clearStaleAgentPIDs(refreshPorts: false,
+            journal: AgentJournalLifecycleCenter(databaseURL: live.databaseURL), liveness: live.resolver))
+        #expect(fixture.store.notifications.isEmpty)
+    }
+
+    @Test func deadOwnersFinishIsClearedAfterAnInnerAgentReplacedItsProcess() throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let live = try AgentJournalLivenessTestFixture(source: "pi", workspace: fixture.source.id, surface: fixture.panelId)
+        try live.record(pid: 999_999, workspace: fixture.source.id, surface: fixture.panelId)
+        bindAgentSession(fixture, source: "pi", session: live.session)
+        postFinish(fixture, source: "pi", session: live.session)
+        fixture.source.recordAgentPID(key: "antigravity.inner", pid: 999_999, panelId: fixture.panelId, refreshPorts: false)
+        #expect(fixture.source.clearStaleAgentPIDs(refreshPorts: false,
+            journal: AgentJournalLifecycleCenter(databaseURL: live.databaseURL), liveness: live.resolver))
+        #expect(fixture.store.notifications.isEmpty)
+    }
+
+    /// An inner Claude's exit deletes its session record, so the sweep can't tell which Claude the dead process was.
+    @Test(arguments: [(true, true, true), (false, true, false), (false, false, true)]
+        as [(ownerAlive: Bool, sameTab: Bool, kept: Bool)])
+    func unnamedClaudesEnd(_ expected: (ownerAlive: Bool, sameTab: Bool, kept: Bool)) throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let workspace = fixture.source
+        let live = try AgentJournalLivenessTestFixture(source: "claude", workspace: workspace.id, surface: fixture.panelId)
+        if expected.ownerAlive {
+            try live.record(pid: Int(getpid()), identity: try #require(AgentPIDProcessIdentity(pid: getpid())),
+                            workspace: workspace.id, surface: fixture.panelId)
+        }
+        bindAgentSession(fixture, source: "claude", session: live.session)
+        postFinish(fixture, source: "claude", session: live.session)
+        let endedPanel = expected.sameTab ? fixture.panelId
+            : try #require(workspace.newTerminalSplit(from: fixture.panelId, orientation: .horizontal)).id
+        workspace.recordAgentPID(key: "claude_code", pid: 999_999, panelId: endedPanel, refreshPorts: false)
+        #expect(workspace.clearStaleAgentPIDs(refreshPorts: false,
+            journal: AgentJournalLifecycleCenter(databaseURL: live.databaseURL), liveness: live.resolver))
+        #expect(fixture.store.notifications.map(\.title) == (expected.kept ? ["claude"] : []))
+    }
+
+    @Test(arguments: [("claude", "alive", true), ("claude", "alive elsewhere", false), ("claude", "dead", false),
+                      ("claude", "none", false), ("claude", "alive, owner set by hand", false), ("custom-tool", "alive", false)] as [(owner: String, record: String, dropped: Bool)])
+    func programsOwnNotificationAfterTheInnerAgentsEnd(_ expected: (owner: String, record: String, dropped: Bool)) throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        let workspace = fixture.source
+        let live = try AgentJournalLivenessTestFixture(source: expected.owner, workspace: workspace.id, surface: fixture.panelId)
+        if expected.record != "none" {
+            let alive = expected.record.hasPrefix("alive")
+            try live.record(pid: alive ? Int(getpid()) : 999_999,
+                            identity: alive ? try #require(AgentPIDProcessIdentity(pid: getpid())) : nil,
+                            workspace: workspace.id, surface: expected.record == "alive elsewhere" ? UUID() : fixture.panelId)
+            #expect(live.resolver.liveness(source: expected.owner, sessionId: live.session) == (alive ? .alive : .dead))
+        }
+        if expected.record == "alive, owner set by hand" {
+            workspace.surfaceResumeBindingsByPanelId[fixture.panelId] = SurfaceResumeBindingSnapshot(
+                kind: expected.owner, command: "agent resume", checkpointId: live.session, source: "cli", updatedAt: 1)
+        } else {
+            bindAgentSession(fixture, source: expected.owner, session: live.session)
+        }
+        workspace.recordAgentPID(key: "antigravity.inner", pid: 999_999, panelId: fixture.panelId, refreshPorts: false)
+        #expect(workspace.suppressesRawTerminalNotification(panelId: fixture.panelId, liveness: live.resolver))
+        #expect(workspace.clearStaleAgentPIDs(refreshPorts: false,
+            journal: AgentJournalLifecycleCenter(databaseURL: live.databaseURL), liveness: live.resolver))
+        #expect(workspace.suppressesRawTerminalNotification(panelId: fixture.panelId, liveness: live.resolver) == expected.dropped)
+    }
+
+    @Test func handoverDropsTheLeaversFinishWhileItsHookRuns() throws {
+        let fixture = try makeFixture(policyHookCommand: "cat")
+        defer { fixture.restore() }
+        bindAgentSession(fixture, source: "pi", session: "owner")
+        reportProcess(fixture, key: "pi.owner")
+        postFinish(fixture, source: "pi", session: "owner")
+        #expect(fixture.store.hasPendingNotification(forTabId: fixture.source.id, surfaceId: fixture.panelId))
+        bindAgentSession(fixture, source: "claude", session: "next")
+        reportProcess(fixture, key: "claude_code")
+        #expect(!fixture.store.hasPendingNotification(forTabId: fixture.source.id, surfaceId: fixture.panelId))
+    }
+
+    @Test func handoverStillClearsTheAgentThatLeft() throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        bindAgentSession(fixture, source: "pi", session: "owner")
+        reportProcess(fixture, key: "pi.owner")
+        postFinish(fixture, source: "pi", session: "owner")
+        #expect(fixture.store.notifications.map(\.title) == ["pi"])
+        bindAgentSession(fixture, source: "claude", session: "next")
+        reportProcess(fixture, key: "claude_code")
+        #expect(fixture.store.notifications.isEmpty)
+    }
+
+    @Test func onlyTheOwnersNotificationIsKept() throws {
+        let fixture = try makeFixture()
+        defer { fixture.restore() }
+        bindAgentSession(fixture, source: "pi", session: "owner")
+        reportProcess(fixture, key: "antigravity.inner")
+        fixture.store.addNotification(tabId: fixture.source.id, surfaceId: fixture.panelId,
+            title: "script", subtitle: "", body: "No agent sent this")
+        postFinish(fixture, source: "pi", session: "owner")
+        #expect(Set(fixture.store.notifications.map(\.title)) == ["pi", "script"])
+        reportProcess(fixture, key: "pi.owner")
+        #expect(fixture.store.notifications.map(\.title) == ["pi"])
+    }
+
+    @Test func heldOpenRequestSurvivesTheOwnersReport() async throws {
+        let feed = try installFeed()
+        defer { feed.restore() }
+        let fixture = feed.fixture
+        bindAgentSession(fixture, source: "pi", session: "owner")
+        reportProcess(fixture, key: "claude_code")
+        let requestID = UUID().uuidString
+        let event = try claudePermissionRequest(fixture, requestID: requestID)
+        let wait = Task.detached { FeedCoordinator.shared.ingestBlocking(event: event, waitTimeout: 10) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while fixture.store.notifications.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(fixture.store.notifications.count == 1)
+        reportProcess(fixture, key: "pi.owner")
+        #expect(fixture.store.notifications.count == 1, "Claude is still waiting on an answer")
+        FeedCoordinator.shared.deliverReply(requestId: requestID, decision: .permission(.once))
+        _ = await wait.value
+    }
+
+    /// The setup of `genuineFeedWaitSharesAdmissionAndRecordedEffects`: the real Feed path over a fresh journal.
+    private func installFeed() throws -> (fixture: Fixture, journal: AgentJournalLifecycleCenter, restore: () -> Void) {
+        let fixture = try makeFixture()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let journal = AgentJournalLifecycleCenter(databaseURL: root.appendingPathComponent("journal.sqlite"))
+        let previousStore = FeedCoordinator.shared.store
+        let previousJournal = FeedCoordinator.shared.notificationJournal
+        let previousObserver = FeedCoordinatorTestHooks.notificationPostObserver
+        let previousCenter = FeedCoordinator.shared.notificationCenterForTesting
+        FeedCoordinator.shared.install(store: WorkstreamStore(ringCapacity: 10), notificationJournal: journal)
+        return (fixture, journal, {
+            FeedCoordinatorTestHooks.notificationPostObserver = previousObserver
+            FeedCoordinator.shared.restoreInstallationForTesting(store: previousStore,
+                journal: previousJournal, center: previousCenter)
+            try? FileManager.default.removeItem(at: root)
+            fixture.restore()
+        })
+    }
+
+    private func claudePermissionRequest(_ fixture: Fixture, requestID: String) throws -> WorkstreamEvent {
+        WorkstreamEvent(sessionId: try #require(FeedWorkstreamIdentifier(agentID: "claude", sessionID: "feed-session")).rawValue,
+            hookEventName: .permissionRequest, source: "claude",
+            workspaceId: fixture.source.id.uuidString, surfaceId: fixture.panelId.uuidString,
+            toolName: "Tool", requestId: requestID)
+    }
+
+    private func innerAgentDraft(_ fixture: Fixture, source: String, session: String,
+                                 kind: AgentJournalEventKind, category: String, key: String) -> AgentJournalEventDraft {
+        AgentJournalEventDraft(kind: kind, occurredAtMs: Int64(Date().timeIntervalSince1970 * 1000),
+            source: source, agentKey: source == "claude" ? "claude_code" : source,
+            sessionId: session, workspaceId: fixture.source.id.uuidString,
+            surfaceId: fixture.panelId.uuidString,
+            attention: AgentAttentionContext(requestIdentity: key,
+                notification: AgentJournalNotification(title: "Semantic", subtitle: "", body: "Body",
+                    category: category, correlationKey: key)))
+    }
+
 }
