@@ -6,6 +6,15 @@ Fork releases use the version in `rbf/VERSION`; upstream release history remains
 
 # 🔵⋯ [Unreleased]
 
+# 🔵⋯ v0.41.0 (2026-12-24) — #cm-132.1
+
+*Get a notification when Pi finishes or needs you, even when its model runs through `agy`.*
+
+The fork's version moves from v0.40.0 to v0.41.0.
+
+## 🟠⋯ Fixed for End Users
+- 2026-12-24 - fix | get a notification when a pi agent finishes in the cmux tab it was opened with (#cm-132.1). An agent running inside another agent no longer takes over its tab, so Pi's and Claude's own "Finished" and "Needs you" reach you. The inner agent still shows in the Feed and in the tab, but notifies you only while cmux is holding its approval open for you: a Gemini friend that Claude calls no longer sends its own "Finished", whatever "Suppress Subagent Notifications" says. A notification no longer disappears because another agent in the workspace started or finished, and herdr's message no longer replaces Claude's after a friend has gone. A script's own notification stays silent while an agent is alive in its tab, now also after a friend has gone or cmux has restarted
+
 # 🔵⋯ v0.40.0 (2026-12-21) — #cm-150
 
 *Pinch to zoom in and out smoothly in browser panes, right-sidebar Dock tabs, Agent Panes, diff panes, and popups — while keeping cmux Figma panes and Canvas Layout on their own zoom.*
