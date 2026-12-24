@@ -131,11 +131,11 @@ The fork's version moves from v0.35.1 to v0.36.0. `#cm-128.21`, `#cm-128.22` and
 - Only the drag above is proven to have caused the blank pane. The first report, `chat.md` in a group chat, may have come another way; that is being watched in everyday use of this build (#cm-146.1)
 - A second `cmux markdown open` into a workspace that already shows a Markdown pane, or into a three-pane workspace, fails with `Failed to create markdown panel`. Found while reproducing this bug; not fixed here, tracked as #cm-147
 
-# 🔵⋯ v0.35.0 (2026-11-29) — #cm-142.1, #cm-142.2, #cm-142.3, #cm-145, #cm-126.15, #cm-73.32, #cm-141.1
+# 🔵⋯ v0.35.0 (2026-11-29) — #cm-142.1, #cm-142.2, #cm-142.3, #cm-145, #cm-126.15, #cm-73.32, #cm-141.1, #cm-137.1, #cm-137.2, #cm-127.1
 
 *Run upstream cmux's `main` as of 2026-11-22, two months of upstream fixes past v0.64.25, with every fork feature kept; and go back to the app you had before an install with one command. And see cmux follow every Mac switch between Light and Dark, however it was launched.*
 
-The fork's version moves from v0.34.2 to v0.35.0 in this release. `#cm-142`'s sync had its own heading, never cut, and is released here with the entries that sat in Unreleased.
+The fork's version moves from v0.34.2 to v0.35.0 in this release. v0.34.3 was cut on 2026-11-10 and never installed, so its three fixes (`#cm-137.1`, `#cm-137.2`, `#cm-127.1`) first shipped here. `#cm-142`'s sync had its own heading, never cut, and is released here with the entries that sat in Unreleased.
 
 ## 🟠⋯ Added for End Users
 - 2026-11-20 - feat | see my agent's Agent Pane under the name I give that agent in `cmux.json`, and keep it there when I write back (#cm-126.15). Set `"agentPane": {"names": {"claude": "wg-still Outie", "*": "Agent Outie"}}`: each key is an agent, `*` covers every other agent, and the caption changes on the next save of the file. Each pane saves its agent, so the name holds when the agent exits, after Clear Agent State and through a restart. A name from Rename Tab still wins; with no name for its agent the pane reads "Agent Pane". "You wrote <time>" no longer appears on the caption
@@ -197,6 +197,11 @@ The fork's version moves from v0.34.2 to v0.35.0 in this release. `#cm-142`'s sy
 
 ## 🟠⋯ Fixed for End Users
 - 2026-11-29 - fix | have every cmux launch follow my Mac's light/dark switches, however cmux was launched (#cm-141.1). Fixed: with Theme on System, cmux now follows the Mac's Light/Dark switches in every pane and the sidebar after any launch, including one in the background, like the first after a reboot. Before, such a launch stayed on the appearance the Mac had at launch until Theme was toggled. A port of upstream manaflow-ai/cmux#43124, credited to its author. Theme on Light or Dark is unchanged
+- 2026-11-05 - fix | open a pane after a restart on a plain prompt when I closed its app before I quit, instead of relaunching jjui, nvim or hunk there, or in a workspace that never ran them (#cm-137.1). A save now finds each pane's terminal from this launch only, from the live terminal or a name its own shell reported, so a pane in a workspace you haven't opened can no longer take another program's app through a reused terminal name
+- 2026-11-05 - fix | get the apps I left running back after I quit cmux with ⌘Q or an install quits it, not only after the Mac restarts (#cm-137.2). The quit's own save now records each pane's running app, as the power-off save does. An app waiting in a workspace you haven't opened yet starts in the background after a relaunch, so it comes back after later quits too. A quit that outlasts its cleanup limit before that save brings nothing back, as before; the startup log's `freshSnapshotDeadline` line says so
+
+## 🟠⋯ Fixed for Developers
+- 2026-11-05 - fix | make builds in an agent's jj workspace, instead of failing at wireguard-go (#cm-127.1)
 
 ## 🟠⋯ Known Issues
 - **Tests, compared:** every test that fails on the merge also fails on the pre-sync tree, so the sync adds no new red. `make test-packages` passes 15 of 16 packages, with 3 skips named by test; the one lint that fails also fails on the pre-sync tree (#cm-142.1)
@@ -210,6 +215,7 @@ The fork's version moves from v0.34.2 to v0.35.0 in this release. `#cm-142`'s sy
 - Upstream holds both `examples/` and `Examples/`, which collide on a case-insensitive disk; the merge keeps one `Examples/` folder. Nothing reading the lowercase path has been checked yet (#cm-142.1)
 - A Figma page held behind the one on show forgets a form posted inside one of its frames: when it is shown again, the pane doesn't know the page had a form submission, so reopening it may not warn before posting again. A follow-up slice carries the flag with the held page (#cm-73.3, #cm-142.1)
 - An automatic title on a terminal that projects a cmux Cloud resource follows the fork's older rule, which applies it where upstream now refuses. No caller reaches that path today; recorded for a follow-up (#cm-142.1)
+- An app inside `tmux` in a pane gets no restart binding; tmux's own restore brings the session back (#cm-137.1)
 
 # 🔵⋯ v0.34.2 (2026-10-29) — #cm-110.13
 
